@@ -1,0 +1,167 @@
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index b89b6b511b..956707a8af 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -187,14 +187,52 @@ class CreateModel(ModelOperation):
+             isinstance(operation, AlterTogetherOptionOperation)
+             and self.name_lower == operation.name_lower
+         ):
++            options = {
++                **self.options,
++                **{operation.option_name: operation.option_value},
++            }
++            if not operation.option_value:
++                # Don't keep empty options (e.g. an empty index_together).
++                del options[operation.option_name]
+             return [
+                 CreateModel(
+                     self.name,
+                     fields=self.fields,
+-                    options={
+-                        **self.options,
+-                        **{operation.option_name: operation.option_value},
+-                    },
++                    options=options,
++                    bases=self.bases,
++                    managers=self.managers,
++                ),
++            ]
++        elif (
++            isinstance(operation, RenameIndex)
++            and self.name_lower == operation.model_name_lower
++            and operation.old_fields
++        ):
++            index_together = self.options.get(AlterIndexTogether.option_name)
++            old_fields = tuple(operation.old_fields)
++            if not index_together or old_fields not in {
++                tuple(fields) for fields in index_together
++            }:
++                return super().reduce(operation, app_label)
++            # Renaming an index created by Meta.index_together is equivalent to
++            # declaring it in Meta.indexes.
++            options = self.options.copy()
++            options[AddIndex.option_name] = [
++                *options.get(AddIndex.option_name, []),
++                models.Index(fields=operation.old_fields, name=operation.new_name),
++            ]
++            index_together = {
++                fields for fields in index_together if tuple(fields) != old_fields
++            }
++            if index_together:
++                options[AlterIndexTogether.option_name] = index_together
++            else:
++                del options[AlterIndexTogether.option_name]
++            return [
++                CreateModel(
++                    self.name,
++                    fields=self.fields,
++                    options=options,
+                     bases=self.bases,
+                     managers=self.managers,
+                 ),
+diff --git a/tests/migrations/test_optimizer.py b/tests/migrations/test_optimizer.py
+index 2f6616ad5b..e5dfed1fde 100644
+--- a/tests/migrations/test_optimizer.py
++++ b/tests/migrations/test_optimizer.py
+@@ -1172,3 +1172,101 @@ class OptimizerTests(SimpleTestCase):
+             ],
+             [],
+         )
++
++    def test_create_model_alter_index_together_to_indexes(self):
++        # Squashing a CreateModel operation with index_together followed by a
++        # RenameIndex operation shouldn't leave index_together behind.
++        self.assertOptimizesTo(
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [
++                        ("weight", models.IntegerField()),
++                        ("pink", models.BooleanField()),
++                    ],
++                    options={"index_together": {("weight", "pink")}},
++                ),
++                migrations.RenameIndex(
++                    "Pony",
++                    new_name="idx_pony_weight_pink",
++                    old_fields=("weight", "pink"),
++                ),
++            ],
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [
++                        ("weight", models.IntegerField()),
++                        ("pink", models.BooleanField()),
++                    ],
++                    options={
++                        "indexes": [
++                            models.Index(
++                                fields=["weight", "pink"],
++                                name="idx_pony_weight_pink",
++                            ),
++                        ],
++                    },
++                ),
++            ],
++        )
++
++    def test_create_model_alter_index_together_to_indexes_remains(self):
++        # Only the index_together option that is renamed is removed.
++        self.assertOptimizesTo(
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [
++                        ("weight", models.IntegerField()),
++                        ("pink", models.BooleanField()),
++                    ],
++                    options={"index_together": {("weight",), ("pink",)}},
++                ),
++                migrations.RenameIndex(
++                    "Pony", new_name="idx_pony_weight", old_fields=("weight",)
++                ),
++            ],
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [
++                        ("weight", models.IntegerField()),
++                        ("pink", models.BooleanField()),
++                    ],
++                    options={
++                        "index_together": {("pink",)},
++                        "indexes": [
++                            models.Index(fields=["weight"], name="idx_pony_weight"),
++                        ],
++                    },
++                ),
++            ],
++        )
++
++    def test_create_model_alter_index_together_empty(self):
++        # An empty index_together isn't kept on CreateModel.
++        self.assertOptimizesTo(
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [("weight", models.IntegerField())],
++                    options={"index_together": {("weight",)}},
++                ),
++                migrations.AlterIndexTogether("Pony", set()),
++                migrations.AddIndex(
++                    "Pony",
++                    models.Index(fields=["weight"], name="idx_pony_weight"),
++                ),
++            ],
++            [
++                migrations.CreateModel(
++                    "Pony",
++                    [("weight", models.IntegerField())],
++                ),
++                migrations.AddIndex(
++                    "Pony",
++                    models.Index(fields=["weight"], name="idx_pony_weight"),
++                ),
++            ],
++        )

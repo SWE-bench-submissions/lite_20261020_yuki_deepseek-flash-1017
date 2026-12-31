@@ -1,0 +1,55 @@
+diff --git a/sympy/printing/mathematica.py b/sympy/printing/mathematica.py
+index 4c2ffd81e..3730b3a34 100644
+--- a/sympy/printing/mathematica.py
++++ b/sympy/printing/mathematica.py
+@@ -109,6 +109,13 @@ def _print_Integral(self, expr):
+     def _print_Sum(self, expr):
+         return "Hold[Sum[" + ', '.join(self.doprint(a) for a in expr.args) + "]]"
+ 
++    def _print_Derivative(self, expr):
++        return "D[%s]" % (self.stringify(expr.args, ", "))
++
++    def _print_Float(self, expr):
++        res = str(expr)
++        return res.replace('e', '*^')
++
+ 
+ def mathematica_code(expr, **settings):
+     r"""Converts an expr to a string of the Wolfram Mathematica code
+diff --git a/sympy/printing/tests/test_mathematica.py b/sympy/printing/tests/test_mathematica.py
+index 8fd05ae54..bb01e719a 100644
+--- a/sympy/printing/tests/test_mathematica.py
++++ b/sympy/printing/tests/test_mathematica.py
+@@ -1,5 +1,5 @@
+ from sympy.core import (S, pi, oo, symbols, Function,
+-                        Rational, Integer, Tuple)
++                        Rational, Integer, Tuple, Derivative, Float)
+ from sympy.integrals import Integral
+ from sympy.concrete import Sum
+ from sympy.functions import exp, sin, cos
+@@ -29,12 +29,23 @@ def test_Function():
+     assert mcode(sin(x) ** cos(x)) == "Sin[x]^Cos[x]"
+ 
+ 
++def test_Derivative():
++    assert mcode(Derivative(f(x), x)) == "D[f[x], x]"
++    assert mcode(Derivative(f(x, y), x)) == "D[f[x, y], x]"
++    assert mcode(Derivative(f(x, y), x, 2)) == "D[f[x, y], x, x]"
++
++
++def test_Float():
++    assert mcode(Float('1.0e-20')) == "1.00000000000000*^-20"
++    assert mcode(Float('1.5e10')) == "15000000000.0000"
++
++
+ def test_Pow():
+     assert mcode(x**3) == "x^3"
+     assert mcode(x**(y**3)) == "x^(y^3)"
+     assert mcode(1/(f(x)*3.5)**(x - y**x)/(x**2 + y)) == \
+-        "(3.5*f[x])^(-x + y^x)/(x^2 + y)"
+-    assert mcode(x**-1.0) == 'x^(-1.0)'
++        "(3.50000000000000*f[x])^(-x + y^x)/(x^2 + y)"
++    assert mcode(x**-1.0) == 'x^(-1.00000000000000)'
+     assert mcode(x**Rational(2, 3)) == 'x^(2/3)'
+ 
+ 

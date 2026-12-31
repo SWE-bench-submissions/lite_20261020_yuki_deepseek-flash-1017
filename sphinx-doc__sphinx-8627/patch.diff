@@ -1,0 +1,54 @@
+diff --git a/CHANGES b/CHANGES
+index c44051f3f..4ea09f48b 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -32,6 +32,7 @@ Bugs fixed
+   :recursive: option
+ * #8618: html: kbd role produces incorrect HTML when compound-key separators (-,
+   + or ^) are used as keystrokes
++* #8627: autodoc: Failed to resolve struct.Struct type annotation
+ * #8094: texinfo: image files on the different directory with document are not
+   copied
+ 
+diff --git a/sphinx/util/typing.py b/sphinx/util/typing.py
+index 2d4f67bba..c9cdb8fff 100644
+--- a/sphinx/util/typing.py
++++ b/sphinx/util/typing.py
+@@ -10,6 +10,7 @@
+ 
+ import sys
+ import typing
++from struct import Struct
+ from typing import Any, Callable, Dict, Generator, List, Optional, Tuple, TypeVar, Union
+ 
+ from docutils import nodes
+@@ -43,6 +44,11 @@ TextlikeNode = Union[nodes.Text, nodes.TextElement]
+ # type of None
+ NoneType = type(None)
+ 
++# classes that have a wrong __module__ attribute (refs: #8627)
++INVALID_BUILTIN_CLASSES = {
++    Struct: 'struct.Struct',
++}
++
+ # path matcher
+ PathMatcher = Callable[[str], bool]
+ 
+@@ -94,6 +100,8 @@ def restify(cls: Optional["Type"]) -> str:
+         return ':obj:`None`'
+     elif cls is Ellipsis:
+         return '...'
++    elif cls in INVALID_BUILTIN_CLASSES:
++        return ':class:`%s`' % INVALID_BUILTIN_CLASSES[cls]
+     elif inspect.isNewType(cls):
+         return ':class:`%s`' % cls.__name__
+     elif cls.__module__ in ('__builtin__', 'builtins'):
+@@ -300,6 +308,8 @@ def stringify(annotation: Any) -> str:
+         return repr(annotation)
+     elif annotation is NoneType:
+         return 'None'
++    elif annotation in INVALID_BUILTIN_CLASSES:
++        return INVALID_BUILTIN_CLASSES[annotation]
+     elif (getattr(annotation, '__module__', None) == 'builtins' and
+           hasattr(annotation, '__qualname__')):
+         return annotation.__qualname__

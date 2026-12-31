@@ -1,0 +1,45 @@
+diff --git a/sympy/core/numbers.py b/sympy/core/numbers.py
+index 2c50002de3..8929215849 100644
+--- a/sympy/core/numbers.py
++++ b/sympy/core/numbers.py
+@@ -1359,10 +1359,10 @@ def _eval_power(self, expt):
+                   -> p**r*(sin(Pi*r) + cos(Pi*r)*I)
+         """
+         if self == 0:
+-            if expt.is_positive:
++            if expt.is_extended_positive:
+                 return S.Zero
+-            if expt.is_negative:
+-                return S.Infinity
++            if expt.is_extended_negative:
++                return S.ComplexInfinity
+         if isinstance(expt, Number):
+             if isinstance(expt, Integer):
+                 prec = self._prec
+@@ -2623,9 +2623,9 @@ def __neg__():
+         return S.Zero
+ 
+     def _eval_power(self, expt):
+-        if expt.is_positive:
++        if expt.is_extended_positive:
+             return self
+-        if expt.is_negative:
++        if expt.is_extended_negative:
+             return S.ComplexInfinity
+         if expt.is_extended_real is False:
+             return S.NaN
+diff --git a/sympy/core/tests/test_arit.py b/sympy/core/tests/test_arit.py
+index e05cdf6ac1..3ad8d512c1 100644
+--- a/sympy/core/tests/test_arit.py
++++ b/sympy/core/tests/test_arit.py
+@@ -172,6 +172,10 @@ def test_pow():
+     assert (-1)**k == 1
+     assert (-1)**o == -1
+ 
++    assert S.Zero**-oo is S.ComplexInfinity
++    assert S.Zero**oo is S.Zero
++    assert Float(0)**-oo is S.ComplexInfinity
++
+ 
+ def test_pow2():
+     # x**(2*y) is always (x**y)**2 but is only (x**2)**y if

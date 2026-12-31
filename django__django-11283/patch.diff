@@ -1,0 +1,74 @@
+diff --git a/django/contrib/auth/migrations/0011_update_proxy_permissions.py b/django/contrib/auth/migrations/0011_update_proxy_permissions.py
+index 0e66649695..41c3d24ff1 100644
+--- a/django/contrib/auth/migrations/0011_update_proxy_permissions.py
++++ b/django/contrib/auth/migrations/0011_update_proxy_permissions.py
+@@ -24,10 +24,20 @@ def update_proxy_model_permissions(apps, schema_editor, reverse=False):
+         proxy_content_type = ContentType.objects.get_for_model(Model, for_concrete_model=False)
+         old_content_type = proxy_content_type if reverse else concrete_content_type
+         new_content_type = concrete_content_type if reverse else proxy_content_type
+-        Permission.objects.filter(
+-            permissions_query,
+-            content_type=old_content_type,
+-        ).update(content_type=new_content_type)
++        for permission in Permission.objects.filter(permissions_query, content_type=old_content_type):
++            # The permission may already exist for the new content type (e.g.
++            # when a model was recreated as a proxy model). In that case the
++            # old permission is a leftover and updating it would raise an
++            # IntegrityError because of the unique constraint on
++            # (content_type, codename).
++            if Permission.objects.filter(
++                content_type=new_content_type,
++                codename=permission.codename,
++            ).exists():
++                permission.delete()
++            else:
++                permission.content_type = new_content_type
++                permission.save()
+ 
+ 
+ def revert_proxy_model_permissions(apps, schema_editor):
+diff --git a/tests/auth_tests/test_migrations.py b/tests/auth_tests/test_migrations.py
+index 5ff2f6b4b3..414d19f0c0 100644
+--- a/tests/auth_tests/test_migrations.py
++++ b/tests/auth_tests/test_migrations.py
+@@ -120,6 +120,40 @@ class ProxyModelWithSameAppLabelTests(TestCase):
+         self.assertEqual(self.default_permission.content_type, proxy_model_content_type)
+         self.assertEqual(self.custom_permission.content_type, proxy_model_content_type)
+ 
++    def test_update_proxy_model_permissions_with_recreated_proxy_models(self):
++        """
++        update_proxy_model_permissions() deletes permissions of the concrete
++        content type that duplicate permissions of a recreated proxy model.
++        """
++        proxy_model_content_type = ContentType.objects.get_for_model(Proxy, for_concrete_model=False)
++        existing_permission = Permission.objects.create(
++            content_type=proxy_model_content_type,
++            codename='add_proxy',
++            name='Can add proxy',
++        )
++        update_proxy_permissions.update_proxy_model_permissions(apps, None)
++        self.assertFalse(Permission.objects.filter(pk=self.default_permission.pk).exists())
++        self.assertTrue(Permission.objects.filter(pk=existing_permission.pk).exists())
++        self.assertEqual(
++            Permission.objects.filter(codename='add_proxy').count(),
++            1,
++        )
++
++    def test_update_proxy_model_permissions_with_recreated_proxy_models_reverse(self):
++        """
++        revert_proxy_model_permissions() deletes permissions of the proxy
++        content type that duplicate permissions of the concrete content type.
++        """
++        proxy_model_content_type = ContentType.objects.get_for_model(Proxy, for_concrete_model=False)
++        proxy_permission = Permission.objects.create(
++            content_type=proxy_model_content_type,
++            codename='add_proxy',
++            name='Can add proxy',
++        )
++        update_proxy_permissions.revert_proxy_model_permissions(apps, None)
++        self.assertFalse(Permission.objects.filter(pk=proxy_permission.pk).exists())
++        self.assertTrue(Permission.objects.filter(pk=self.default_permission.pk).exists())
++
+     def test_user_still_has_proxy_model_permissions(self):
+         user = User.objects.create()
+         user.user_permissions.add(self.default_permission)

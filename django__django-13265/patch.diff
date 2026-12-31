@@ -1,0 +1,111 @@
+diff --git a/django/db/migrations/autodetector.py b/django/db/migrations/autodetector.py
+index 89e2dceeaf..073d92beb4 100644
+--- a/django/db/migrations/autodetector.py
++++ b/django/db/migrations/autodetector.py
+@@ -182,12 +182,12 @@ class MigrationAutodetector:
+         self.generate_removed_fields()
+         self.generate_added_fields()
+         self.generate_altered_fields()
++        self.generate_altered_order_with_respect_to()
+         self.generate_altered_unique_together()
+         self.generate_altered_index_together()
+         self.generate_added_indexes()
+         self.generate_added_constraints()
+         self.generate_altered_db_table()
+-        self.generate_altered_order_with_respect_to()
+ 
+         self._sort_migrations()
+         self._build_migration_list(graph)
+@@ -618,6 +618,18 @@ class MigrationAutodetector:
+                 for name in sorted(related_fields)
+             ]
+             related_dependencies.append((app_label, model_name, None, True))
++            if order_with_respect_to:
++                self.add_operation(
++                    app_label,
++                    operations.AlterOrderWithRespectTo(
++                        name=model_name,
++                        order_with_respect_to=order_with_respect_to,
++                    ),
++                    dependencies=[
++                        (app_label, model_name, order_with_respect_to, True),
++                        (app_label, model_name, None, True),
++                    ]
++                )
+             for index in indexes:
+                 self.add_operation(
+                     app_label,
+@@ -654,18 +666,6 @@ class MigrationAutodetector:
+                     ),
+                     dependencies=related_dependencies
+                 )
+-            if order_with_respect_to:
+-                self.add_operation(
+-                    app_label,
+-                    operations.AlterOrderWithRespectTo(
+-                        name=model_name,
+-                        order_with_respect_to=order_with_respect_to,
+-                    ),
+-                    dependencies=[
+-                        (app_label, model_name, order_with_respect_to, True),
+-                        (app_label, model_name, None, True),
+-                    ]
+-                )
+ 
+             # Fix relationships if the model changed from a proxy model to a
+             # concrete model.
+diff --git a/tests/migrations/test_autodetector.py b/tests/migrations/test_autodetector.py
+index 236af43834..1b0e5131e3 100644
+--- a/tests/migrations/test_autodetector.py
++++ b/tests/migrations/test_autodetector.py
+@@ -214,6 +214,14 @@ class AutodetectorTests(TestCase):
+         ("name", models.CharField(max_length=200)),
+         ("book", models.ForeignKey("otherapp.Book", models.CASCADE)),
+     ], options={"order_with_respect_to": "book"})
++    author_with_book_order_wrt_index = ModelState("testapp", "Author", [
++        ("id", models.AutoField(primary_key=True)),
++        ("name", models.CharField(max_length=200)),
++        ("book", models.ForeignKey("otherapp.Book", models.CASCADE)),
++    ], options={
++        "order_with_respect_to": "book",
++        "indexes": [models.Index(fields=["book", "_order"], name="book_order_idx")],
++    })
+     author_renamed_with_book = ModelState("testapp", "Writer", [
+         ("id", models.AutoField(primary_key=True)),
+         ("name", models.CharField(max_length=200)),
+@@ -2151,6 +2159,35 @@ class AutodetectorTests(TestCase):
+         )
+         self.assertNotIn("_order", [name for name, field in changes['testapp'][0].operations[0].fields])
+ 
++    def test_add_model_order_with_respect_to_index(self):
++        """
++        Setting order_with_respect_to when adding the whole model with an
++        index on _order puts AlterOrderWithRespectTo before AddIndex.
++        """
++        changes = self.get_changes(
++            [], [self.book, self.author_with_book_order_wrt_index],
++        )
++        # Right number/type of migrations?
++        self.assertNumberMigrations(changes, 'testapp', 1)
++        self.assertOperationTypes(changes, 'testapp', 0, ["CreateModel", "AddIndex"])
++        self.assertOperationAttributes(
++            changes, 'testapp', 0, 0, name="Author", options={'order_with_respect_to': 'book'}
++        )
++
++    def test_add_order_with_respect_to_index(self):
++        """
++        Setting order_with_respect_to on an existing model with an index on
++        _order puts AlterOrderWithRespectTo before AddIndex.
++        """
++        changes = self.get_changes(
++            [self.book, self.author_with_book],
++            [self.book, self.author_with_book_order_wrt_index],
++        )
++        # Right number/type of migrations?
++        self.assertNumberMigrations(changes, 'testapp', 1)
++        self.assertOperationTypes(changes, 'testapp', 0, ["AlterOrderWithRespectTo", "AddIndex"])
++        self.assertOperationAttributes(changes, 'testapp', 0, 0, name="author", order_with_respect_to="book")
++
+     def test_alter_model_managers(self):
+         """
+         Changing the model managers adds a new operation.

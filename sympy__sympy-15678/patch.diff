@@ -1,0 +1,80 @@
+diff --git a/sympy/geometry/tests/test_util.py b/sympy/geometry/tests/test_util.py
+index a6ded4406..105e0a28d 100644
+--- a/sympy/geometry/tests/test_util.py
++++ b/sympy/geometry/tests/test_util.py
+@@ -1,4 +1,4 @@
+-from sympy import Symbol, sqrt, Derivative, S
++from sympy import Symbol, sqrt, Derivative, S, Eq, Function, exp
+ from sympy.geometry import Point, Point2D, Line, Circle ,Polygon, Segment, convex_hull, intersection, centroid
+ from sympy.geometry.util import idiff, closest_points, farthest_points, _ordered_points
+ from sympy.solvers.solvers import solve
+@@ -19,6 +19,14 @@ def test_idiff():
+     assert ans.subs(y, solve(circ, y)[0]).equals(explicit)
+     assert True in [sol.diff(x, 3).equals(explicit) for sol in solve(circ, y)]
+     assert idiff(x + t + y, [y, t], x) == -Derivative(t, x) - 1
++    # the equation can be given as an Eq
++    assert idiff(Eq(y*exp(y), x*exp(x)), y, x) == \
++        idiff(y*exp(y) - x*exp(x), y, x)
++    # an undefined function can be used in place of a symbol
++    f = Function('f')
++    expected = idiff(y*exp(y) - x*exp(x), y, x).subs(y, f(x))
++    assert idiff(f(x)*exp(f(x)) - x*exp(x), f(x), x) == expected
++    assert idiff(Eq(f(x)*exp(f(x)), x*exp(x)), f(x), x) == expected
+ 
+ 
+ def test_intersection():
+diff --git a/sympy/geometry/util.py b/sympy/geometry/util.py
+index d32adc306..2ba5b3b1d 100644
+--- a/sympy/geometry/util.py
++++ b/sympy/geometry/util.py
+@@ -12,7 +12,7 @@
+ """
+ from __future__ import division, print_function
+ 
+-from sympy import Function, Symbol, solve
++from sympy import Eq, Function, Symbol, solve
+ from sympy.core.compatibility import (
+     is_sequence, range, string_types, ordered)
+ from sympy.core.containers import OrderedSet
+@@ -558,6 +558,19 @@ def idiff(eq, y, x, n=1):
+     >>> idiff(x + a + y, [y, a], x)
+     -Derivative(a, x) - 1
+ 
++    The equation may be given as an ``Eq``:
++
++    >>> from sympy import Eq
++    >>> idiff(Eq(x**2 + y**2, 4), y, x)
++    -x/y
++
++    An undefined function may be used as the dependent variable:
++
++    >>> from sympy import Function
++    >>> f = Function('f')
++    >>> idiff(f(x)**2 + x**2 - 4, f(x), x)
++    -x/f(x)
++
+     See Also
+     ========
+ 
+@@ -570,12 +583,20 @@ def idiff(eq, y, x, n=1):
+         y = y[0]
+     elif isinstance(y, Symbol):
+         dep = {y}
++    elif isinstance(y, Function):
++        dep = {y}
+     else:
+         raise ValueError("expecting x-dependent symbol(s) but got: %s" % y)
+ 
+     f = dict([(s, Function(
+         s.name)(x)) for s in eq.free_symbols if s != x and s in dep])
+-    dydx = Function(y.name)(x).diff(x)
++    if isinstance(eq, Eq):
++        eq = eq.lhs - eq.rhs
++    if isinstance(y, Symbol):
++        yname = y.name
++    else:
++        yname = y.func.__name__
++    dydx = Function(yname)(x).diff(x)
+     eq = eq.subs(f)
+     derivs = {}
+     for i in range(n):

@@ -1,0 +1,29 @@
+diff --git a/django/contrib/auth/forms.py b/django/contrib/auth/forms.py
+index 20d8922799..6b07fb5dca 100644
+--- a/django/contrib/auth/forms.py
++++ b/django/contrib/auth/forms.py
+@@ -50,6 +50,9 @@ class ReadOnlyPasswordHashWidget(forms.Widget):
+         context['summary'] = summary
+         return context
+ 
++    def id_for_label(self, id_):
++        return ''
++
+ 
+ class ReadOnlyPasswordHashField(forms.Field):
+     widget = ReadOnlyPasswordHashWidget
+diff --git a/tests/auth_tests/test_forms.py b/tests/auth_tests/test_forms.py
+index 7a731bedc8..53725599fa 100644
+--- a/tests/auth_tests/test_forms.py
++++ b/tests/auth_tests/test_forms.py
+@@ -1025,6 +1025,10 @@ class ReadOnlyPasswordHashTest(SimpleTestCase):
+         self.assertIs(field.disabled, True)
+         self.assertFalse(field.has_changed('aaa', 'bbb'))
+ 
++    def test_password_label(self):
++        form = UserChangeForm()
++        self.assertHTMLEqual(form['password'].label_tag(), '<label>Password:</label>')
++
+ 
+ class AdminPasswordChangeFormTest(TestDataMixin, TestCase):
+ 

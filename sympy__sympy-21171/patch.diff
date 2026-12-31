@@ -1,0 +1,64 @@
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 43f9e6ad8d..cd79c4e05b 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -1968,10 +1968,12 @@ def _print_DiracDelta(self, expr, exp=None):
+             tex = r"\left(%s\right)^{%s}" % (tex, exp)
+         return tex
+ 
+-    def _print_SingularityFunction(self, expr):
++    def _print_SingularityFunction(self, expr, exp=None):
+         shift = self._print(expr.args[0] - expr.args[1])
+         power = self._print(expr.args[2])
+         tex = r"{\left\langle %s \right\rangle}^{%s}" % (shift, power)
++        if exp is not None:
++            return r"{\left(%s\right)}^{%s}" % (tex, exp)
+         return tex
+ 
+     def _print_Heaviside(self, expr, exp=None):
+@@ -2420,11 +2422,15 @@ def _print_DMF(self, p):
+     def _print_Object(self, object):
+         return self._print(Symbol(object.name))
+ 
+-    def _print_LambertW(self, expr):
++    def _print_LambertW(self, expr, exp=None):
+         if len(expr.args) == 1:
+-            return r"W\left(%s\right)" % self._print(expr.args[0])
+-        return r"W_{%s}\left(%s\right)" % \
+-            (self._print(expr.args[1]), self._print(expr.args[0]))
++            tex = r"W\left(%s\right)" % self._print(expr.args[0])
++        else:
++            tex = r"W_{%s}\left(%s\right)" % \
++                (self._print(expr.args[1]), self._print(expr.args[0]))
++        if exp is not None:
++            return r"%s^{%s}" % (tex, exp)
++        return tex
+ 
+     def _print_Morphism(self, morphism):
+         domain = self._print(morphism.domain)
+diff --git a/sympy/printing/tests/test_latex.py b/sympy/printing/tests/test_latex.py
+index 84227a1785..b17ab166ac 100644
+--- a/sympy/printing/tests/test_latex.py
++++ b/sympy/printing/tests/test_latex.py
+@@ -213,6 +213,12 @@ def test_latex_SingularityFunction():
+         r"{\left\langle x - 4 \right\rangle}^{-2}"
+     assert latex(SingularityFunction(x, 4, -1)) == \
+         r"{\left\langle x - 4 \right\rangle}^{-1}"
++    assert latex(SingularityFunction(x, 4, 5)**3) == \
++        r"{\left({\left\langle x - 4 \right\rangle}^{5}\right)}^{3}"
++    assert latex(SingularityFunction(x, a, n)**m) == \
++        r"{\left({\left\langle - a + x \right\rangle}^{n}\right)}^{m}"
++    assert latex(SingularityFunction(x, 4, 5)**Rational(1, 2)) == \
++        r"\sqrt{{\left\langle x - 4 \right\rangle}^{5}}"
+ 
+ 
+ def test_latex_cycle():
+@@ -580,6 +586,8 @@ def test_latex_functions():
+     assert latex(LambertW(n)) == r'W\left(n\right)'
+     assert latex(LambertW(n, -1)) == r'W_{-1}\left(n\right)'
+     assert latex(LambertW(n, k)) == r'W_{k}\left(n\right)'
++    assert latex(LambertW(n)**2) == r'W\left(n\right)^{2}'
++    assert latex(LambertW(n, -1)**2) == r'W_{-1}\left(n\right)^{2}'
+ 
+     assert latex(Mod(x, 7)) == r'x\bmod{7}'
+     assert latex(Mod(x + 1, 7)) == r'\left(x + 1\right)\bmod{7}'

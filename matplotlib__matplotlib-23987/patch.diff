@@ -1,0 +1,52 @@
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index 5bbb786984..7d9a60d13b 100644
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -2422,13 +2422,19 @@ class Figure(FigureBase):
+                     "The Figure parameters 'tight_layout' and "
+                     "'constrained_layout' cannot be used together. Please use "
+                     "'layout' parameter")
+-            self.set_layout_engine(layout='tight')
+             if isinstance(tight_layout, dict):
++                self.set_layout_engine(layout='tight')
+                 self.get_layout_engine().set(**tight_layout)
++            elif tight_layout:
++                self.set_layout_engine(layout='tight')
++            # else: layout engine remains None
+         elif constrained_layout is not None:
+-            self.set_layout_engine(layout='constrained')
+             if isinstance(constrained_layout, dict):
++                self.set_layout_engine(layout='constrained')
+                 self.get_layout_engine().set(**constrained_layout)
++            elif constrained_layout:
++                self.set_layout_engine(layout='constrained')
++            # else: layout engine remains None
+         else:
+             # everything is None, so use default:
+             self.set_layout_engine(layout=layout)
+diff --git a/lib/matplotlib/tests/test_figure.py b/lib/matplotlib/tests/test_figure.py
+index 48b4a880e0..bccf640ae6 100644
+--- a/lib/matplotlib/tests/test_figure.py
++++ b/lib/matplotlib/tests/test_figure.py
+@@ -598,6 +598,21 @@ def test_invalid_layouts():
+         fig.set_layout_engine("constrained")
+ 
+ 
++def test_no_layout_engine_when_disabled():
++    # Explicitly disabling a layout engine must not install one, so that
++    # subplots_adjust / tight_layout / bbox_inches='tight' do not warn
++    # (GH #23987).
++    for kwargs in [{'constrained_layout': False}, {'tight_layout': False}]:
++        fig, ax = plt.subplots(**kwargs)
++        assert fig.get_layout_engine() is None
++        with warnings.catch_warnings():
++            warnings.simplefilter('error')
++            fig.subplots_adjust(wspace=0)
++            fig.tight_layout()
++            fig.savefig(io.BytesIO(), format='png', bbox_inches='tight')
++        plt.close(fig)
++
++
+ @check_figures_equal(extensions=["png", "pdf"])
+ def test_add_artist(fig_test, fig_ref):
+     fig_test.dpi = 100

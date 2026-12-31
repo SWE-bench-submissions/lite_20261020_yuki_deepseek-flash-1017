@@ -1,0 +1,89 @@
+diff --git a/CHANGES b/CHANGES
+index d0b6bc4f4..a8abb5534 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -61,6 +61,8 @@ Features added
+ * #10028: Removed internal usages of JavaScript frameworks (jQuery and
+   underscore.js) and modernised ``doctools.js`` and ``searchtools.js`` to
+   EMCAScript 2018.
++* #10325: autodoc: ``inherited-members`` option now accepts a comma-separated
++  list of classes to ignore inherited members from.
+ 
+ Bugs fixed
+ ----------
+diff --git a/doc/usage/extensions/autodoc.rst b/doc/usage/extensions/autodoc.rst
+index e3d551dd4..dcb6bb22e 100644
+--- a/doc/usage/extensions/autodoc.rst
++++ b/doc/usage/extensions/autodoc.rst
+@@ -252,15 +252,20 @@ inserting them into the page source under a suitable :rst:dir:`py:module`,
+      This can be combined with ``undoc-members`` to document *all* available
+      members of the class or module.
+ 
+-     It can take an ancestor class not to document inherited members from it.
+-     By default, members of ``object`` class are not documented.  To show them
+-     all, give ``None`` to the option.
++     It can take a comma-separated list of ancestor classes.  Any inherited
++     member from these classes will not be documented.  By default, members of
++     ``object`` class are not documented.  To show them all, give ``None`` to
++     the option.
+ 
+      For example; If your class ``Foo`` is derived from ``list`` class and
+      you don't want to document ``list.__len__()``, you should specify a
+      option ``:inherited-members: list`` to avoid special members of list
+      class.
+ 
++     Another example; If your class ``Foo`` is derived from ``list`` and
++     ``dict`` classes and you don't want to document members of both classes,
++     you should specify ``:inherited-members: list, dict``.
++
+      Another example; If your class Foo has ``__str__`` special method and
+      autodoc directive has both ``inherited-members`` and ``special-members``,
+      ``__str__`` will be documented as in the past, but other special method
+@@ -275,6 +280,10 @@ inserting them into the page source under a suitable :rst:dir:`py:module`,
+ 
+         It takes an ancestor class name as an argument.
+ 
++     .. versionchanged:: 5.0
++
++        It takes a comma-separated list of ancestor classes as an argument.
++
+    * It's possible to override the signature for explicitly documented callable
+      objects (functions, methods, classes) with the regular syntax that will
+      override the signature gained from introspection::
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 62631f7ff..0bf7a7dcd 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -110,11 +110,11 @@ def exclude_members_option(arg: Any) -> Union[object, Set[str]]:
+ 
+ 
+ def inherited_members_option(arg: Any) -> Union[object, Set[str]]:
+-    """Used to convert the :members: option to auto directives."""
++    """Used to convert the :inherited-members: option to auto directives."""
+     if arg in (None, True):
+-        return 'object'
++        return {'object'}
+     else:
+-        return arg
++        return {x.strip() for x in arg.split(',') if x.strip()}
+ 
+ 
+ def member_order_option(arg: Any) -> Optional[str]:
+@@ -680,9 +680,16 @@ class Documenter:
+         ``autodoc-skip-member`` event.
+         """
+         def is_filtered_inherited_member(name: str, obj: Any) -> bool:
++            inherited_members = self.options.inherited_members or set()
++            if inherited_members is True:
++                # for backward compatibility (internal use only)
++                inherited_members = set()
++            elif isinstance(inherited_members, str):
++                inherited_members = {inherited_members}
++
+             if inspect.isclass(self.object):
+                 for cls in self.object.__mro__:
+-                    if cls.__name__ == self.options.inherited_members and cls != self.object:
++                    if cls.__name__ in inherited_members and cls != self.object:
+                         # given member is a member of specified *super class*
+                         return True
+                     elif name in cls.__dict__:

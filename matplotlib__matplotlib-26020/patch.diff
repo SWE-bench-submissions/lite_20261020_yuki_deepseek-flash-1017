@@ -1,0 +1,50 @@
+diff --git a/lib/mpl_toolkits/axes_grid1/axes_grid.py b/lib/mpl_toolkits/axes_grid1/axes_grid.py
+index 2b1b1d3200..97df44b5e4 100644
+--- a/lib/mpl_toolkits/axes_grid1/axes_grid.py
++++ b/lib/mpl_toolkits/axes_grid1/axes_grid.py
+@@ -13,8 +13,16 @@ from .mpl_axes import Axes
+ def _tick_only(ax, bottom_on, left_on):
+     bottom_off = not bottom_on
+     left_off = not left_on
+-    ax.axis["bottom"].toggle(ticklabels=bottom_off, label=bottom_off)
+-    ax.axis["left"].toggle(ticklabels=left_off, label=left_off)
++    if isinstance(ax.axis, dict):
++        # Axes from mpl_toolkits.axes_grid1.mpl_axes (and axisartist) expose
++        # a dict-like ``axis`` attribute which allows toggling tick labels
++        # and axis labels at once.
++        ax.axis["bottom"].toggle(ticklabels=bottom_off, label=bottom_off)
++        ax.axis["left"].toggle(ticklabels=left_off, label=left_off)
++    else:
++        # Other Axes subclasses (e.g. cartopy's GeoAxes) have a regular
++        # ``axis`` method, so use the standard tick_params API instead.
++        ax.tick_params(labelbottom=bottom_off, labelleft=left_off)
+ 
+ 
+ class CbarAxesBase:
+diff --git a/lib/mpl_toolkits/axes_grid1/tests/test_axes_grid1.py b/lib/mpl_toolkits/axes_grid1/tests/test_axes_grid1.py
+index d1554020cd..8c179f9b59 100644
+--- a/lib/mpl_toolkits/axes_grid1/tests/test_axes_grid1.py
++++ b/lib/mpl_toolkits/axes_grid1/tests/test_axes_grid1.py
+@@ -91,6 +91,22 @@ def test_twin_axes_empty_and_removed():
+     plt.subplots_adjust(wspace=0.5, hspace=1)
+ 
+ 
++def test_axesgrid_with_non_default_axes_class():
++    # AxesGrid used to assume that the ``axis`` attribute is a dict-like
++    # object, which is only true for the axes_grid1 (and axisartist) Axes;
++    # arbitrary Axes subclasses (e.g. cartopy's GeoAxes) only provide a
++    # regular ``axis`` method.
++    fig = plt.figure()
++    grid = AxesGrid(fig, 111, nrows_ncols=(2, 2), axes_class=mpl.axes.Axes,
++                    label_mode="L")
++    assert all(isinstance(ax, mpl.axes.Axes) for ax in grid)
++    # Same tick label visibility as with the default axes class.
++    assert [(ax.xaxis.get_tick_params()["labelleft"],
++             ax.yaxis.get_tick_params()["labelleft"]) for ax in grid] == [
++        (False, True), (False, False), (True, True), (True, False)]
++    fig.canvas.draw()
++
++
+ def test_axesgrid_colorbar_log_smoketest():
+     fig = plt.figure()
+     grid = AxesGrid(fig, 111,  # modified to be only subplot

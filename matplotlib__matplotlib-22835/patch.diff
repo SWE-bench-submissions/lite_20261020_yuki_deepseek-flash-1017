@@ -1,0 +1,78 @@
+diff --git a/lib/matplotlib/artist.py b/lib/matplotlib/artist.py
+index 1f33b9d3ec..a90007335e 100644
+--- a/lib/matplotlib/artist.py
++++ b/lib/matplotlib/artist.py
+@@ -11,7 +11,7 @@ import warnings
+ import numpy as np
+ 
+ import matplotlib as mpl
+-from . import _api, cbook
++from . import _api, cbook, colors
+ from .cm import ScalarMappable
+ from .path import Path
+ from .transforms import (Bbox, IdentityTransform, Transform, TransformedBbox,
+@@ -1303,11 +1303,21 @@ class Artist:
+                 return "[]"
+             normed = self.norm(data)
+             if np.isfinite(normed):
+-                # Midpoints of neighboring color intervals.
+-                neighbors = self.norm.inverse(
+-                    (int(self.norm(data) * n) + np.array([0, 1])) / n)
+-                delta = abs(neighbors - data).max()
+-                g_sig_digits = cbook._g_sig_digits(data, delta)
++                if isinstance(self.norm, colors.BoundaryNorm):
++                    # not an invertible normalization mapping
++                    cur_idx = np.argmin(np.abs(self.norm.boundaries - data))
++                    neigh_idx = max(0, cur_idx - 1)
++                    # use max of neighbors at boundaries
++                    delta = abs(data - self.norm.boundaries[neigh_idx])
++                else:
++                    # Midpoints of neighboring color intervals.
++                    neighbors = self.norm.inverse(
++                        (int(self.norm(data) * n) + np.array([0, 1])) / n)
++                    delta = abs(neighbors - data).max()
++                if np.isfinite(delta):
++                    g_sig_digits = cbook._g_sig_digits(data, delta)
++                else:
++                    g_sig_digits = 3  # Consistent with default below.
+             else:
+                 g_sig_digits = 3  # Consistent with default below.
+             return "[{:-#.{}g}]".format(data, g_sig_digits)
+diff --git a/lib/matplotlib/tests/test_image.py b/lib/matplotlib/tests/test_image.py
+index e8e90b7680..c7c7bdab73 100644
+--- a/lib/matplotlib/tests/test_image.py
++++ b/lib/matplotlib/tests/test_image.py
+@@ -354,6 +354,33 @@ def test_format_cursor_data(data, text):
+     assert im.format_cursor_data(im.get_cursor_data(event)) == text
+ 
+ 
++def test_format_cursor_data_BoundaryNorm():
++    """Test if cursor data is correct when using BoundaryNorm."""
++    from matplotlib.backend_bases import MouseEvent
++
++    # BoundaryNorm is not invertible, but hovering over the image must not
++    # crash the interaction (#22835).
++    fig, ax = plt.subplots()
++    im = ax.imshow(np.random.randn(10, 10), cmap='RdBu_r',
++                   norm=colors.BoundaryNorm(np.linspace(-4, 4, 5), 256))
++    xdisp, ydisp = ax.transData.transform([5, 5])
++    event = MouseEvent('motion_notify_event', fig.canvas, xdisp, ydisp)
++    assert im.format_cursor_data(im.get_cursor_data(event))[0] == "["
++
++    # The number of significant digits is derived from the distance to the
++    # neighboring boundaries.
++    fig, ax = plt.subplots()
++    for norm in [colors.BoundaryNorm(np.linspace(-2.5, 2.5, 5), 4),
++                 colors.BoundaryNorm(np.linspace(-2.5, 2.5, 5), 6,
++                                     extend='both')]:
++        im = ax.imshow([[0.9]], cmap='RdBu_r', norm=norm)
++        assert im.format_cursor_data(0.9) == '[0.9]'
++        assert im.format_cursor_data(0.0) == '[0.]'
++        assert im.format_cursor_data(-0.4) == '[-0.4]'
++        # Out of range values are formatted too.
++        assert im.format_cursor_data(-3.0) == '[-3.0]'
++
++
+ @image_comparison(['image_clip'], style='mpl20')
+ def test_image_clip():
+     d = [[1, 2], [3, 4]]

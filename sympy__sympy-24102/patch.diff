@@ -1,0 +1,43 @@
+diff --git a/sympy/parsing/mathematica.py b/sympy/parsing/mathematica.py
+index 7ea14ce33a..0c14fcf5e7 100644
+--- a/sympy/parsing/mathematica.py
++++ b/sympy/parsing/mathematica.py
+@@ -586,7 +586,10 @@ def parse(self, s):
+         "##": lambda: ["SlotSequence", "1"],
+     }
+ 
+-    _literal = r"[A-Za-z][A-Za-z0-9]*"
++    # Symbol names may contain non-ASCII letters (e.g. Greek), so use the
++    # Unicode-aware word character classes.  Underscores are excluded
++    # because they are part of Mathematica's pattern syntax:
++    _literal = r"[^\W\d_][^\W_]*"
+     _number = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+ 
+     _enclosure_open = ["(", "[", "[[", "{"]
+diff --git a/sympy/parsing/tests/test_mathematica.py b/sympy/parsing/tests/test_mathematica.py
+index f89b532ef1..6af9765336 100644
+--- a/sympy/parsing/tests/test_mathematica.py
++++ b/sympy/parsing/tests/test_mathematica.py
+@@ -1,4 +1,4 @@
+-from sympy import sin, Function, symbols, Dummy, Lambda, cos
++from sympy import sin, Function, symbols, Dummy, Lambda, cos, Symbol
+ from sympy.parsing.mathematica import parse_mathematica, MathematicaParser
+ from sympy.core.sympify import sympify
+ from sympy.abc import n, w, x, y, z
+@@ -82,6 +82,16 @@ def test_mathematica():
+     assert parse_mathematica("Function[{x, y}, x^2 + y^2]") == Lambda((x, y), x**2 + y**2)
+ 
+ 
++def test_unicode():
++    # Greek and other non-ASCII characters are valid Mathematica symbols:
++    assert parse_mathematica("λ") == Symbol("λ")
++    assert parse_mathematica("α") == Symbol("α")
++    assert parse_mathematica("αβ") == Symbol("αβ")
++    assert parse_mathematica("λ1") == Symbol("λ1")
++    assert parse_mathematica("α + β") == Symbol("α") + Symbol("β")
++    assert parse_mathematica("2λ") == 2*Symbol("λ")
++
++
+ def test_parser_mathematica_tokenizer():
+     parser = MathematicaParser()
+ 

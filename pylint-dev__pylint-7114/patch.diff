@@ -1,0 +1,71 @@
+diff --git a/doc/whatsnew/fragments/7114.bugfix b/doc/whatsnew/fragments/7114.bugfix
+new file mode 100644
+index 00000000..c2333659
+--- /dev/null
++++ b/doc/whatsnew/fragments/7114.bugfix
+@@ -0,0 +1,5 @@
++Fix a crash when linting a directory that contains a module with the same name as
++the directory itself, e.g. ``pylint a`` when ``a/a.py`` exists. Such a directory
++is now correctly detected as a namespace package.
++
++Closes #7114
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 289e1afc..635971cd 100644
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -109,18 +109,27 @@ def expand_modules(
+                 errors.append({"key": "fatal", "mod": modname, "ex": ex})
+                 continue
+         filepath = os.path.normpath(filepath)
+-        modparts = (modname or something).split(".")
+-        try:
+-            spec = modutils.file_info_from_modpath(
+-                modparts, path=additional_search_path
+-            )
+-        except ImportError:
+-            # Might not be acceptable, don't crash.
+-            is_namespace = False
+-            is_directory = os.path.isdir(something)
++        if os.path.isdir(something):
++            # A directory is a namespace package when it does not contain an
++            # `__init__.py`. The module resolution can not be used to find
++            # this out: a (sub)module with the same name as the directory is
++            # found instead of the directory itself, e.g. `a/a.py` is found
++            # for `a`, and the namespace package is never detected.
++            is_namespace = not os.path.exists(os.path.join(something, "__init__.py"))
++            is_directory = True
+         else:
+-            is_namespace = modutils.is_namespace(spec)
+-            is_directory = modutils.is_directory(spec)
++            modparts = (modname or something).split(".")
++            try:
++                spec = modutils.file_info_from_modpath(
++                    modparts, path=additional_search_path
++                )
++            except ImportError:
++                # Might not be acceptable, don't crash.
++                is_namespace = False
++                is_directory = False
++            else:
++                is_namespace = modutils.is_namespace(spec)
++                is_directory = modutils.is_directory(spec)
+         if not is_namespace:
+             result.append(
+                 {
+@@ -136,8 +145,15 @@ def expand_modules(
+             and os.path.basename(filepath) == "__init__.py"
+         )
+         if has_init or is_namespace or is_directory:
++            # For an existing directory the directory itself is the package,
++            # `os.path.dirname(filepath)` is wrong for e.g. `.` or `a/`.
++            package_directory = (
++                os.path.normpath(something)
++                if os.path.isdir(something)
++                else os.path.dirname(filepath)
++            )
+             for subfilepath in modutils.get_module_files(
+-                os.path.dirname(filepath), ignore_list, list_all=is_namespace
++                package_directory, ignore_list, list_all=is_namespace
+             ):
+                 if filepath == subfilepath:
+                     continue

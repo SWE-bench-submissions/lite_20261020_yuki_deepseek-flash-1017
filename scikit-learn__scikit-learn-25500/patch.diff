@@ -1,0 +1,131 @@
+diff --git a/sklearn/calibration.py b/sklearn/calibration.py
+index 2c4a33616..70a5c0429 100644
+--- a/sklearn/calibration.py
++++ b/sklearn/calibration.py
+@@ -760,7 +760,11 @@ class _CalibratedClassifier:
+                 # When binary, `predictions` consists only of predictions for
+                 # clf.classes_[1] but `pos_class_indices` = 0
+                 class_idx += 1
+-            proba[:, class_idx] = calibrator.predict(this_pred)
++            # `calibrator.predict` can return a pandas DataFrame when
++            # `set_config(transform_output="pandas")` is set. We ravel the
++            # output to always get a 1d array that can be assigned to a
++            # column of `proba`.
++            proba[:, class_idx] = np.ravel(calibrator.predict(this_pred))
+ 
+         # Normalize the probabilities
+         if n_classes == 2:
+diff --git a/sklearn/isotonic.py b/sklearn/isotonic.py
+index b05e59536..5b8adc2e9 100644
+--- a/sklearn/isotonic.py
++++ b/sklearn/isotonic.py
+@@ -376,7 +376,16 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
+         y_pred : ndarray of shape (n_samples,)
+             The transformed data.
+         """
++        return self._transform(T)
+ 
++    def _transform(self, T):
++        """Transform new data by linear interpolation.
++
++        This is the implementation of both :meth:`transform` and
++        :meth:`predict`. It is kept separate so that the output container
++        wrapping (see :class:`~sklearn.utils._set_output._SetOutputMixin`)
++        only applies to :meth:`transform` and not to :meth:`predict`.
++        """
+         if hasattr(self, "X_thresholds_"):
+             dtype = self.X_thresholds_.dtype
+         else:
+@@ -410,7 +419,7 @@ class IsotonicRegression(RegressorMixin, TransformerMixin, BaseEstimator):
+         y_pred : ndarray of shape (n_samples,)
+             Transformed data.
+         """
+-        return self.transform(T)
++        return self._transform(T)
+ 
+     # We implement get_feature_names_out here instead of using
+     # `ClassNamePrefixFeaturesOutMixin`` because `input_features` are ignored.
+diff --git a/sklearn/tests/test_calibration.py b/sklearn/tests/test_calibration.py
+index c10a9c832..ec96d5650 100644
+--- a/sklearn/tests/test_calibration.py
++++ b/sklearn/tests/test_calibration.py
+@@ -6,6 +6,7 @@ import numpy as np
+ from numpy.testing import assert_allclose
+ from scipy import sparse
+ 
++from sklearn import config_context
+ from sklearn.base import BaseEstimator, clone
+ from sklearn.dummy import DummyClassifier
+ from sklearn.model_selection import LeaveOneOut, train_test_split
+@@ -25,7 +26,7 @@ from sklearn.ensemble import (
+     RandomForestClassifier,
+     VotingClassifier,
+ )
+-from sklearn.linear_model import LogisticRegression, LinearRegression
++from sklearn.linear_model import LogisticRegression, LinearRegression, SGDClassifier
+ from sklearn.tree import DecisionTreeClassifier
+ from sklearn.svm import LinearSVC
+ from sklearn.pipeline import Pipeline, make_pipeline
+@@ -1054,3 +1055,26 @@ def test_calibrated_classifier_deprecation_base_estimator(data):
+     warn_msg = "`base_estimator` was renamed to `estimator`"
+     with pytest.warns(FutureWarning, match=warn_msg):
+         calibrated_classifier.fit(*data)
++
++
++@pytest.mark.parametrize("method", ["sigmoid", "isotonic"])
++def test_calibrated_classifier_cv_with_pandas_output(method):
++    """Check that `CalibratedClassifierCV` works with a pandas output config.
++
++    Non-regression test for `CalibratedClassifierCV` with `method="isotonic"`
++    when `set_config(transform_output="pandas")` is set.
++    """
++    pd = pytest.importorskip("pandas")
++
++    X, y = make_classification(n_samples=30, n_features=5, random_state=0)
++    X, y = pd.DataFrame(X), pd.Series(y)
++
++    with config_context(transform_output="pandas"):
++        clf = CalibratedClassifierCV(SGDClassifier(random_state=0), method=method)
++        clf.fit(X, y)
++        y_pred = clf.predict(X)
++        y_proba = clf.predict_proba(X)
++
++    assert isinstance(y_pred, np.ndarray)
++    assert isinstance(y_proba, np.ndarray)
++    assert y_proba.shape == (X.shape[0], 2)
+diff --git a/sklearn/tests/test_isotonic.py b/sklearn/tests/test_isotonic.py
+index 7c9dad8d1..3d1721a70 100644
+--- a/sklearn/tests/test_isotonic.py
++++ b/sklearn/tests/test_isotonic.py
+@@ -5,6 +5,7 @@ import copy
+ 
+ import pytest
+ 
++from sklearn import config_context
+ from sklearn.datasets import make_regression
+ from sklearn.isotonic import (
+     check_increasing,
+@@ -680,3 +681,23 @@ def test_get_feature_names_out(shape):
+     assert isinstance(names, np.ndarray)
+     assert names.dtype == object
+     assert_array_equal(["isotonicregression0"], names)
++
++
++def test_isotonic_regression_predict_with_pandas_output():
++    """Check that `predict` is not affected by the output container config.
++
++    `set_output` applies to `transform` only, therefore `predict` should keep
++    returning a NumPy array.
++    """
++    pd = pytest.importorskip("pandas")
++
++    X, y = np.arange(10), np.arange(10)
++
++    with config_context(transform_output="pandas"):
++        iso = IsotonicRegression().fit(X, y)
++        y_pred = iso.predict(X)
++        X_transformed = iso.transform(X)
++
++    assert isinstance(y_pred, np.ndarray)
++    assert y_pred.shape == X.shape
++    assert isinstance(X_transformed, pd.DataFrame)

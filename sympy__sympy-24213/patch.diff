@@ -1,0 +1,44 @@
+diff --git a/sympy/physics/units/tests/test_quantities.py b/sympy/physics/units/tests/test_quantities.py
+index c1830ba5f7..3a4273f5fd 100644
+--- a/sympy/physics/units/tests/test_quantities.py
++++ b/sympy/physics/units/tests/test_quantities.py
+@@ -562,6 +562,26 @@ def test_issue_24062():
+     assert SI._collect_factor_and_dimension(exp_expr) == (1 + E, Dimension(1))
+ 
+ 
++def test_issue_24213():
++    from sympy.physics.units import velocity, acceleration, time
++
++    v1 = Quantity('v1')
++    SI.set_quantity_dimension(v1, velocity)
++    SI.set_quantity_scale_factor(v1, 2 * meter / second)
++
++    a1 = Quantity('a1')
++    SI.set_quantity_dimension(a1, acceleration)
++    SI.set_quantity_scale_factor(a1, -9.8 * meter / second**2)
++
++    t1 = Quantity('t1')
++    SI.set_quantity_dimension(t1, time)
++    SI.set_quantity_scale_factor(t1, 5 * second)
++
++    expr1 = a1*t1 + v1
++    assert SI._collect_factor_and_dimension(expr1) == \
++        (2 - 49, acceleration*time)
++
++
+ def test_prefixed_property():
+     assert not meter.is_prefixed
+     assert not joule.is_prefixed
+diff --git a/sympy/physics/units/unitsystem.py b/sympy/physics/units/unitsystem.py
+index a436880c4b..5705c821c2 100644
+--- a/sympy/physics/units/unitsystem.py
++++ b/sympy/physics/units/unitsystem.py
+@@ -175,7 +175,7 @@ def _collect_factor_and_dimension(self, expr):
+             for addend in expr.args[1:]:
+                 addend_factor, addend_dim = \
+                     self._collect_factor_and_dimension(addend)
+-                if dim != addend_dim:
++                if not self.get_dimension_system().equivalent_dims(dim, addend_dim):
+                     raise ValueError(
+                         'Dimension of "{}" is {}, '
+                         'but it should be {}'.format(

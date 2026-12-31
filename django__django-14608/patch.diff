@@ -1,0 +1,77 @@
+diff --git a/django/forms/formsets.py b/django/forms/formsets.py
+index a89c35599f..fb71f01efe 100644
+--- a/django/forms/formsets.py
++++ b/django/forms/formsets.py
+@@ -333,7 +333,7 @@ class BaseFormSet:
+         self._non_form_errors.
+         """
+         self._errors = []
+-        self._non_form_errors = self.error_class()
++        self._non_form_errors = self.error_class(error_class='nonform')
+         empty_forms_count = 0
+ 
+         if not self.is_bound:  # Stop further processing.
+@@ -380,7 +380,10 @@ class BaseFormSet:
+             # Give self.clean() a chance to do cross-form validation.
+             self.clean()
+         except ValidationError as e:
+-            self._non_form_errors = self.error_class(e.error_list)
++            self._non_form_errors = self.error_class(
++                e.error_list,
++                error_class='nonform',
++            )
+ 
+     def clean(self):
+         """
+diff --git a/docs/releases/4.0.txt b/docs/releases/4.0.txt
+index f0742db7bd..4b3618412a 100644
+--- a/docs/releases/4.0.txt
++++ b/docs/releases/4.0.txt
+@@ -212,6 +212,9 @@ File Uploads
+ Forms
+ ~~~~~
+ 
++* Non-form errors in formsets now have the ``nonform`` CSS class, to
++  distinguish them from field-specific and non-field errors.
++
+ * :class:`~django.forms.ModelChoiceField` now includes the provided value in
+   the ``params`` argument of a raised
+   :exc:`~django.core.exceptions.ValidationError` for the ``invalid_choice``
+diff --git a/docs/topics/forms/index.txt b/docs/topics/forms/index.txt
+index e55b6d7bf2..90fbfb6bc3 100644
+--- a/docs/topics/forms/index.txt
++++ b/docs/topics/forms/index.txt
+@@ -616,6 +616,13 @@ errors. For example, ``{{ form.non_field_errors }}`` would look like:
+         <li>Generic validation error</li>
+     </ul>
+ 
++Non-form errors in formsets (errors returned by ``formset.non_form_errors()``)
++will be rendered with an additional class of ``nonform``::
++
++    <ul class="errorlist nonform">
++        <li>Generic validation error</li>
++    </ul>
++
+ See :doc:`/ref/forms/api` for more on errors, styling, and working with form
+ attributes in templates.
+ 
+diff --git a/tests/forms_tests/tests/test_formsets.py b/tests/forms_tests/tests/test_formsets.py
+index 889560aa74..509d8d86cb 100644
+--- a/tests/forms_tests/tests/test_formsets.py
++++ b/tests/forms_tests/tests/test_formsets.py
+@@ -1144,6 +1144,7 @@ class FormsFormsetTestCase(SimpleTestCase):
+         formset = ChoiceFormSet(data, auto_id=False, prefix='choices')
+         self.assertIsInstance(formset.non_form_errors(), ErrorList)
+         self.assertEqual(list(formset.non_form_errors()), ['This is a non-form error'])
++        self.assertEqual(formset.non_form_errors().error_class, 'errorlist nonform')
+ 
+     def test_validate_max_ignores_forms_marked_for_deletion(self):
+         class CheckForm(Form):
+@@ -1303,6 +1304,7 @@ class TestIsBoundBehavior(SimpleTestCase):
+     def test_no_data_error(self):
+         formset = ArticleFormSet({})
+         self.assertIs(formset.is_valid(), False)
++        self.assertEqual(formset.non_form_errors().error_class, 'errorlist nonform')
+         self.assertEqual(
+             formset.non_form_errors(),
+             [

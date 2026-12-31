@@ -1,0 +1,57 @@
+diff --git a/changelog/9359.bugfix.rst b/changelog/9359.bugfix.rst
+new file mode 100644
+index 000000000..d1a1c804a
+--- /dev/null
++++ b/changelog/9359.bugfix.rst
+@@ -0,0 +1,2 @@
++Fixed the source of an ``assert`` statement being displayed together with the
++decorator of a decorated function or class which follows it.
+diff --git a/src/_pytest/_code/source.py b/src/_pytest/_code/source.py
+index 6f54057c0..b27cef6e9 100644
+--- a/src/_pytest/_code/source.py
++++ b/src/_pytest/_code/source.py
+@@ -149,6 +149,17 @@ def get_statement_startend2(lineno: int, node: ast.AST) -> Tuple[int, Optional[i
+     values: List[int] = []
+     for x in ast.walk(node):
+         if isinstance(x, (ast.stmt, ast.ExceptHandler)):
++            # Before Python 3.8, the lineno of a decorated class or
++            # function pointed to the decorators (not the actual class).
++            # XXX: in Python 3.8, the lineno points to the decorated item
++            # instead of the def/class keyword.
++            # With PyPy 7.3.6, the lineno of a decorated class or function
++            # pointed to the decorators (not the actual class).
++            # So we also take the decorators into account here, otherwise
++            # a previous statement would wrongly include them (see #9359).
++            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
++                for decorator in x.decorator_list:
++                    values.append(decorator.lineno - 1)
+             values.append(x.lineno - 1)
+             for name in ("finalbody", "orelse"):
+                 val: Optional[List[ast.stmt]] = getattr(x, name, None)
+diff --git a/testing/code/test_source.py b/testing/code/test_source.py
+index 53e1bb985..fc93c1f2f 100644
+--- a/testing/code/test_source.py
++++ b/testing/code/test_source.py
+@@ -193,6 +193,22 @@ class TestSourceParsing:
+         assert len(source) == 9
+         assert source.getstatementrange(5) == (0, 9)
+ 
++    def test_getstatementrange_with_decorator(self) -> None:
++        source = Source(
++            """\
++            def test_some():
++                assert 1 == 2
++
++                @some_decorator
++                def inner():
++                    return 2
++        """
++        )
++        # The decorator belongs to the following function, so a previous
++        # statement must not include it (see issue #9359).
++        assert source.getstatementrange(1) == (1, 2)
++        assert source.getstatementrange(4) == (4, 5)
++
+     def test_getstatementrange_ast_issue58(self) -> None:
+         source = Source(
+             """\

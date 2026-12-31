@@ -1,0 +1,151 @@
+diff --git a/doc/whats_new/v1.3.rst b/doc/whats_new/v1.3.rst
+index a083d8600..932c9d283 100644
+--- a/doc/whats_new/v1.3.rst
++++ b/doc/whats_new/v1.3.rst
+@@ -104,6 +104,14 @@ Changelog
+   is now deprecated and will be removed in v1.5.
+   :pr:`25251` by :user:`Gleb Levitski <glevv>`.
+ 
++:mod:`sklearn.compose`
++........................
++
++- |Fix| :class:`compose.ColumnTransformer` now supports transformers that are
++  given an empty column selection when the output is set to `"pandas"`. The
++  transformers without any column to work on are no longer fitted and do not
++  produce any output. :pr:`25570`.
++
+ :mod:`sklearn.decomposition`
+ ............................
+ 
+diff --git a/sklearn/compose/_column_transformer.py b/sklearn/compose/_column_transformer.py
+index a26145117..352eb27c8 100644
+--- a/sklearn/compose/_column_transformer.py
++++ b/sklearn/compose/_column_transformer.py
+@@ -383,16 +383,18 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
+             if replace_strings:
+                 # replace 'passthrough' with identity transformer and
+                 # skip in case of 'drop'
+-                if trans == "passthrough":
++                if trans == "drop":
++                    continue
++                elif _is_empty_column_selection(columns):
++                    # no columns are selected: no need to fit the transformer
++                    # nor to produce any output for it
++                    continue
++                elif trans == "passthrough":
+                     trans = FunctionTransformer(
+                         accept_sparse=True,
+                         check_inverse=False,
+                         feature_names_out="one-to-one",
+                     ).set_output(transform=output_config["dense"])
+-                elif trans == "drop":
+-                    continue
+-                elif _is_empty_column_selection(columns):
+-                    continue
+ 
+             if column_as_strings:
+                 # Convert all columns to using their string labels
+@@ -587,6 +589,10 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
+         for name, old, column, _ in self._iter():
+             if old == "drop":
+                 trans = "drop"
++            elif _is_empty_column_selection(column):
++                # the transformer is not fitted since it has no columns to
++                # work on, hence it should not consume a fitted transformer
++                trans = old
+             elif old == "passthrough":
+                 # FunctionTransformer is present in list of transformers,
+                 # so get next transformer, but save original string
+@@ -596,8 +602,6 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
+                 # The fitted FunctionTransformer is saved in another attribute,
+                 # so it can be used during transform for set_output.
+                 self._name_to_fitted_passthrough[name] = func_transformer
+-            elif _is_empty_column_selection(column):
+-                trans = old
+             else:
+                 trans = next(fitted_transformers)
+             transformers_.append((name, trans, column))
+@@ -737,6 +741,7 @@ class ColumnTransformer(TransformerMixin, _BaseComposition):
+ 
+         if not result:
+             self._update_fitted_transformers([])
++            self._record_output_indices([])
+             # All transformers are None
+             return np.zeros((X.shape[0], 0))
+ 
+diff --git a/sklearn/compose/tests/test_column_transformer.py b/sklearn/compose/tests/test_column_transformer.py
+index e18a0519d..631e70229 100644
+--- a/sklearn/compose/tests/test_column_transformer.py
++++ b/sklearn/compose/tests/test_column_transformer.py
+@@ -332,6 +332,71 @@ def test_column_transformer_empty_columns(pandas, column_selection, callable_col
+     assert isinstance(ct.transformers_[0][1], TransRaise)
+ 
+ 
++@pytest.mark.parametrize("verbose_feature_names_out", [True, False])
++@pytest.mark.parametrize(
++    "column_selection",
++    [[], np.array([False, False, False]), [False, False, False]],
++    ids=["list", "bool", "bool_int"],
++)
++def test_column_transformer_empty_columns_pandas_output(
++    verbose_feature_names_out, column_selection
++):
++    """Check that transformers with no columns to work on are ignored when the
++    output is a pandas DataFrame.
++
++    Non-regression test for:
++    https://github.com/scikit-learn/scikit-learn/issues/25570
++    """
++    pd = pytest.importorskip("pandas")
++
++    X = pd.DataFrame({"a": [1.0, 4.0], "b": [2.0, 2.0], "c": [3.0, 2.0]})
++    ct = ColumnTransformer(
++        [
++            ("empty", "passthrough", column_selection),
++            ("numerical", StandardScaler(), ["a", "b"]),
++        ],
++        remainder="passthrough",
++        verbose_feature_names_out=verbose_feature_names_out,
++    ).set_output(transform="pandas")
++
++    expected_columns = ["numerical__a", "numerical__b", "remainder__c"]
++    if not verbose_feature_names_out:
++        expected_columns = ["a", "b", "c"]
++
++    X_trans = ct.fit_transform(X)
++    assert X_trans.columns.tolist() == expected_columns
++    assert ct.transform(X).columns.tolist() == expected_columns
++    assert ct.get_feature_names_out().tolist() == expected_columns
++    assert ct.output_indices_ == {
++        "numerical": slice(0, 2),
++        "remainder": slice(2, 3),
++        "empty": slice(0, 0),
++    }
++    # the transformer with an empty column selection is not fitted
++    assert ct.transformers_[0][1] == "passthrough"
++
++
++def test_column_transformer_all_empty_columns_pandas_output():
++    """Check that a ColumnTransformer whose transformers have no columns only
++    returns an empty output when the output is a pandas DataFrame.
++
++    Non-regression test for:
++    https://github.com/scikit-learn/scikit-learn/issues/25570
++    """
++    pd = pytest.importorskip("pandas")
++
++    X = pd.DataFrame({"a": [1.0, 4.0], "b": [2.0, 2.0]})
++    ct = ColumnTransformer([("empty", "passthrough", [])]).set_output(
++        transform="pandas"
++    )
++    X_trans = ct.fit_transform(X)
++
++    assert isinstance(X_trans, pd.DataFrame)
++    assert X_trans.shape == (X.shape[0], 0)
++    assert ct.transform(X).shape == (X.shape[0], 0)
++    assert ct.get_feature_names_out().tolist() == []
++
++
+ def test_column_transformer_output_indices():
+     # Checks for the output_indices_ attribute
+     X_array = np.arange(6).reshape(3, 2)

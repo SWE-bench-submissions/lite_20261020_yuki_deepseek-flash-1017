@@ -1,0 +1,99 @@
+diff --git a/sympy/tensor/array/dense_ndim_array.py b/sympy/tensor/array/dense_ndim_array.py
+index 6019daf787..265422b41f 100644
+--- a/sympy/tensor/array/dense_ndim_array.py
++++ b/sympy/tensor/array/dense_ndim_array.py
+@@ -72,7 +72,7 @@ def __getitem__(self, index):
+     @classmethod
+     def zeros(cls, *shape):
+         list_length = functools.reduce(lambda x, y: x*y, shape, S.One)
+-        return cls._new(([0]*list_length,), shape)
++        return cls._new([0]*list_length, shape)
+ 
+     def tomatrix(self):
+         """
+diff --git a/sympy/tensor/array/ndim_array.py b/sympy/tensor/array/ndim_array.py
+index 6490a655a4..463e3ee697 100644
+--- a/sympy/tensor/array/ndim_array.py
++++ b/sympy/tensor/array/ndim_array.py
+@@ -9,7 +9,7 @@
+ from sympy.printing.defaults import Printable
+ 
+ import itertools
+-from collections.abc import Iterable
++from collections.abc import Iterable, Sized
+ 
+ 
+ class ArrayKind(Kind):
+@@ -194,7 +194,13 @@ def f(pointer):
+             if not isinstance(pointer, Iterable):
+                 return [pointer], ()
+ 
++            if not isinstance(pointer, Sized):
++                pointer = list(pointer)
++
+             result = []
++            if len(pointer) == 0:
++                return result, (0,)
++
+             elems, shapes = zip(*[f(i) for i in pointer])
+             if len(set(shapes)) != 1:
+                 raise ValueError("could not determine shape unambiguously")
+@@ -349,6 +355,9 @@ def f(sh, shape_left, i, j):
+             if len(shape_left) == 1:
+                 return "["+", ".join([printer._print(self[self._get_tuple_index(e)]) for e in range(i, j)])+"]"
+ 
++            if shape_left[0] == 0:
++                return "[]"
++
+             sh //= shape_left[0]
+             return "[" + ", ".join([f(sh, shape_left[1:], i+e*sh, i+(e+1)*sh) for e in range(shape_left[0])]) + "]" # + "\n"*len(shape_left)
+ 
+@@ -376,6 +385,8 @@ def tolist(self):
+         def f(sh, shape_left, i, j):
+             if len(shape_left) == 1:
+                 return [self[self._get_tuple_index(e)] for e in range(i, j)]
++            if shape_left[0] == 0:
++                return []
+             result = []
+             sh //= shape_left[0]
+             for e in range(shape_left[0]):
+diff --git a/sympy/tensor/array/tests/test_immutable_ndim_array.py b/sympy/tensor/array/tests/test_immutable_ndim_array.py
+index c6bed4b605..eb3c29cffd 100644
+--- a/sympy/tensor/array/tests/test_immutable_ndim_array.py
++++ b/sympy/tensor/array/tests/test_immutable_ndim_array.py
+@@ -450,3 +450,15 @@ def test_issue_21870():
+     assert a0.rank() == 0
+     a1 = ImmutableDenseNDimArray(a0)
+     assert a1.rank() == 0
++
++
++def test_issue_23117():
++    for cls in (ImmutableDenseNDimArray, ImmutableSparseNDimArray):
++        arr = cls([])
++        assert arr.shape == (0,)
++        assert arr.rank() == 1
++        assert len(arr) == 0
++        assert arr.tolist() == []
++        assert arr == cls([], (0,))
++        assert cls([[], []]) == cls([], (2, 0))
++        assert cls.zeros(*arr.shape) == arr
+diff --git a/sympy/tensor/array/tests/test_mutable_ndim_array.py b/sympy/tensor/array/tests/test_mutable_ndim_array.py
+index 9a232f399b..d8aa56e6df 100644
+--- a/sympy/tensor/array/tests/test_mutable_ndim_array.py
++++ b/sympy/tensor/array/tests/test_mutable_ndim_array.py
+@@ -372,3 +372,15 @@ def test_diff():
+     assert sd == MutableSparseNDimArray([x, y, x*z, x*y*z], (2, 2))
+     assert sd.diff(x) == MutableSparseNDimArray([[1, 0], [z, y*z]])
+     assert diff(sd, x) == MutableSparseNDimArray([[1, 0], [z, y*z]])
++
++
++def test_issue_23117():
++    for cls in (MutableDenseNDimArray, MutableSparseNDimArray):
++        arr = cls([])
++        assert arr.shape == (0,)
++        assert arr.rank() == 1
++        assert len(arr) == 0
++        assert arr.tolist() == []
++        assert arr == cls([], (0,))
++        assert cls([[], []]) == cls([], (2, 0))
++        assert cls.zeros(*arr.shape) == arr

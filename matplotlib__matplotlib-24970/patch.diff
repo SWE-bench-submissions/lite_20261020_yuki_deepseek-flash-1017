@@ -1,0 +1,67 @@
+diff --git a/lib/matplotlib/colors.py b/lib/matplotlib/colors.py
+index 2d3072da04..d9eac7b791 100644
+--- a/lib/matplotlib/colors.py
++++ b/lib/matplotlib/colors.py
+@@ -725,6 +725,17 @@ class Colormap:
+                 # Avoid converting large positive values to negative integers.
+                 np.clip(xa, -1, self.N, out=xa)
+                 xa = xa.astype(int)
++        elif xa.dtype.kind in "iu":
++            # Work in a signed index type which can hold the out-of-range
++            # indices assigned below: assigning them to a too-narrow integer
++            # array (e.g. 257 to uint8) is deprecated in NumPy and will become
++            # an error, and ``lut.take`` below requires a signed index array.
++            if xa.dtype.kind == "u":
++                # Saturate beforehand (values at or above N are the "over"
++                # color anyway), to keep large unsigned values in range.
++                xa = np.minimum(xa, self.N)
++            # (np.minimum may return a numpy scalar for 0-d input.)
++            xa = np.asarray(xa).astype(np.intp, copy=False)
+         # Set the over-range indices before the under-range;
+         # otherwise the under-range values get converted to over-range.
+         xa[xa > self.N - 1] = self._i_over
+diff --git a/lib/matplotlib/tests/test_colors.py b/lib/matplotlib/tests/test_colors.py
+index ff893e71ac..46cbe2ef83 100644
+--- a/lib/matplotlib/tests/test_colors.py
++++ b/lib/matplotlib/tests/test_colors.py
+@@ -1,6 +1,7 @@
+ import copy
+ import itertools
+ import unittest.mock
++import warnings
+ 
+ from io import BytesIO
+ import numpy as np
+@@ -1585,3 +1586,32 @@ def test_cm_set_cmap_error():
+     bad_cmap = 'AardvarksAreAwkward'
+     with pytest.raises(ValueError, match=bad_cmap):
+         sm.set_cmap(bad_cmap)
++
++
++@pytest.mark.parametrize("dtype", [np.uint8, np.int8, np.uint16, np.int16,
++                                   np.uint32, np.int32, np.uint64, np.int64])
++def test_colormap_integer_dtype(dtype):
++    # The colormap internally uses out-of-range indices to mark under/over/bad
++    # values; assigning those to a too narrow integer array is deprecated (and
++    # will be an error) in NumPy, e.g. for the uint8 input of the bug report.
++    cmap = mcolors.ListedColormap(["red", "green", "blue"])
++    cmap.set_under("black")
++    cmap.set_over("white")
++    cmap.set_bad("yellow")
++
++    if np.dtype(dtype).kind == "u":
++        x = np.array([0, 1, 2, np.iinfo(dtype).max], dtype=dtype)
++        expected = ["red", "green", "blue", "white"]
++    else:
++        x = np.array([-1, 0, 1, 2, np.iinfo(dtype).max], dtype=dtype)
++        expected = ["black", "red", "green", "blue", "white"]
++
++    with warnings.catch_warnings():
++        warnings.simplefilter("error", DeprecationWarning)
++        assert_array_equal(cmap(x), mcolors.to_rgba_array(expected))
++        assert cmap(np.empty((0,), dtype=dtype)).shape == (0, 4)
++
++        masked = np.ma.masked_array(np.array([0, 1, 2], dtype=dtype),
++                                    mask=[False, True, False])
++        assert_array_equal(cmap(masked),
++                           mcolors.to_rgba_array(["red", "yellow", "blue"]))

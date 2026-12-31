@@ -1,0 +1,23 @@
+diff --git a/sympy/core/exprtools.py b/sympy/core/exprtools.py
+index 57fad70407..d2dca245f4 100644
+--- a/sympy/core/exprtools.py
++++ b/sympy/core/exprtools.py
+@@ -448,14 +448,10 @@ def as_expr(self):  # Factors
+         args = []
+         for factor, exp in self.factors.items():
+             if exp != 1:
+-                b, e = factor.as_base_exp()
+-                if isinstance(exp, int):
+-                    e = _keep_coeff(Integer(exp), e)
+-                elif isinstance(exp, Rational):
+-                    e = _keep_coeff(exp, e)
+-                else:
+-                    e *= exp
+-                args.append(b**e)
++                # Do not split ``factor`` into base and exponent: the
++                # exponents can only be multiplied when the base is
++                # positive, e.g. sqrt(x**2) != x for a general symbol.
++                args.append(factor**exp)
+             else:
+                 args.append(factor)
+         return Mul(*args)

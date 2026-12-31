@@ -1,0 +1,51 @@
+diff --git a/sklearn/preprocessing/_encoders.py b/sklearn/preprocessing/_encoders.py
+index 1e05aba59..896a7ad39 100644
+--- a/sklearn/preprocessing/_encoders.py
++++ b/sklearn/preprocessing/_encoders.py
+@@ -110,6 +110,11 @@ class _BaseEncoder(BaseEstimator, TransformerMixin):
+                     # continue `The rows are marked `X_mask` and will be
+                     # removed later.
+                     X_mask[:, i] = valid_mask
++                    # check if we passed a string category of dtype '<U'
++                    # or 'S': fixed-width string dtypes would truncate a
++                    # longer category, so cast to object first.
++                    if X.dtype.kind in ('U', 'S'):
++                        Xi = Xi.astype(object)
+                     Xi = Xi.copy()
+                     Xi[~valid_mask] = self.categories_[i][0]
+             _, encoded = _encode(Xi, self.categories_[i], encode=True)
+diff --git a/sklearn/preprocessing/tests/test_encoders.py b/sklearn/preprocessing/tests/test_encoders.py
+index d5ac50a25..0aca47a8d 100644
+--- a/sklearn/preprocessing/tests/test_encoders.py
++++ b/sklearn/preprocessing/tests/test_encoders.py
+@@ -251,6 +251,30 @@ def test_one_hot_encoder_handle_unknown():
+     assert_raises(ValueError, oh.fit, X)
+ 
+ 
++def test_one_hot_encoder_handle_unknown_strings():
++    # Non-regression test for #12471: unknown categories must not be cast
++    # into the (possibly shorter) fixed-width string dtype of the input.
++    train = np.array(['22', '333', '4444', '11111111']).reshape((-1, 1))
++    test = np.array(['55555', '22']).reshape((-1, 1))
++
++    ohe = OneHotEncoder(dtype=bool, handle_unknown='ignore')
++    ohe.fit(train)
++    test_passed = test.copy()
++    X_out = ohe.transform(test_passed)
++    assert_array_equal(X_out.toarray(),
++                       np.array([[False, False, False, False],
++                                 [False, True, False, False]]))
++    # ensure transformed data was not modified in place
++    assert_array_equal(test, test_passed)
++
++    # also check the dense output
++    ohe = OneHotEncoder(dtype=bool, handle_unknown='ignore', sparse=False)
++    ohe.fit(train)
++    assert_array_equal(ohe.transform(test),
++                       np.array([[False, False, False, False],
++                                 [False, True, False, False]]))
++
++
+ def test_one_hot_encoder_not_fitted():
+     X = np.array([['a'], ['b']])
+     enc = OneHotEncoder(categories=['a', 'b'])

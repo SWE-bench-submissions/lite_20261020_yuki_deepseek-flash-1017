@@ -1,0 +1,61 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 0545797d5..1c64bbe91 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -34,6 +34,22 @@
+ pprint_try_use_unicode = pretty_try_use_unicode
+ 
+ 
++def _is_negative_term(term):
++    """Return True if ``term`` has a leading negative numerical coefficient.
++
++    The terms of a matrix sum are not always ``Mul`` instances (a ``MatMul``
++    simply keeps its scalar coefficient as the first argument), so the sign
++    is read from the first argument.  Other arguments, such as the name
++    string of a ``MatrixSymbol``, are not numbers and do not carry any sign
++    information; they must not be sympified.
++    """
++    args = term.args
++    if not args:
++        return False
++    coeff = args[0]
++    return bool(getattr(coeff, 'is_Number', False)) and coeff.is_negative
++
++
+ class PrettyPrinter(Printer):
+     """Printer, which converts an expression into 2D ASCII-art figure."""
+     printmethod = "_pretty"
+@@ -825,9 +841,10 @@ def _print_MatAdd(self, expr):
+             if s is None:
+                 s = pform     # First element
+             else:
+-                if S(item.args[0]).is_negative:
++                if _is_negative_term(item):
++                    # The printed term already starts with a minus sign
++                    # (e.g. ``-2*B``), so no plus sign is needed.
+                     s = prettyForm(*stringPict.next(s, ' '))
+-                    pform = self._print(item)
+                 else:
+                     s = prettyForm(*stringPict.next(s, ' + '))
+                 s = prettyForm(*stringPict.next(s, pform))
+diff --git a/sympy/printing/pretty/tests/test_pretty.py b/sympy/printing/pretty/tests/test_pretty.py
+index 9e8bfc579..c3b8bb21c 100644
+--- a/sympy/printing/pretty/tests/test_pretty.py
++++ b/sympy/printing/pretty/tests/test_pretty.py
+@@ -6122,6 +6122,16 @@ def test_MatrixSymbol_printing():
+     assert pretty(A*B*C - A*B - B*C) == "-A*B -B*C + A*B*C"
+ 
+ 
++def test_issue_14817():
++    # matrix symbols may have non-alphabetic names, which must not be
++    # sympified when pretty printing a MatAdd
++    X = MatrixSymbol('x', n, n)
++    Y = MatrixSymbol('y*', n, n)
++
++    assert pretty(X + Y) == "x + y*"
++    assert upretty(X + Y) == u"x + y*"
++
++
+ def test_degree_printing():
+     expr1 = 90*degree
+     assert pretty(expr1) == u'90°'

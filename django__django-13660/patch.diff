@@ -1,0 +1,46 @@
+diff --git a/django/core/management/commands/shell.py b/django/core/management/commands/shell.py
+index 2b306a579e..3e8a451e3e 100644
+--- a/django/core/management/commands/shell.py
++++ b/django/core/management/commands/shell.py
+@@ -84,13 +84,13 @@ class Command(BaseCommand):
+     def handle(self, **options):
+         # Execute the command and exit.
+         if options['command']:
+-            exec(options['command'])
++            exec(options['command'], globals())
+             return
+ 
+         # Execute stdin if it has anything to read and exit.
+         # Not supported on Windows due to select.select() limitations.
+         if sys.platform != 'win32' and not sys.stdin.isatty() and select.select([sys.stdin], [], [], 0)[0]:
+-            exec(sys.stdin.read())
++            exec(sys.stdin.read(), globals())
+             return
+ 
+         available_shells = [options['interface']] if options['interface'] else self.shells
+diff --git a/tests/shell/tests.py b/tests/shell/tests.py
+index f33a9ae701..00b25b5d02 100644
+--- a/tests/shell/tests.py
++++ b/tests/shell/tests.py
+@@ -15,8 +15,10 @@ class ShellCommandTestCase(SimpleTestCase):
+             call_command(
+                 'shell',
+                 command=(
+-                    'import django; from logging import getLogger; '
+-                    'getLogger("test").info(django.__version__)'
++                    'import django; from logging import getLogger\n'
++                    'def f():\n'
++                    '    getLogger("test").info(django.__version__)\n'
++                    'f()'
+                 ),
+             )
+         self.assertEqual(cm.records[0].getMessage(), __version__)
+@@ -25,7 +27,7 @@ class ShellCommandTestCase(SimpleTestCase):
+     @mock.patch('django.core.management.commands.shell.select')
+     def test_stdin_read(self, select):
+         with captured_stdin() as stdin, captured_stdout() as stdout:
+-            stdin.write('print(100)\n')
++            stdin.write('def f(): print(100)\nf()\n')
+             stdin.seek(0)
+             call_command('shell')
+         self.assertEqual(stdout.getvalue().strip(), '100')

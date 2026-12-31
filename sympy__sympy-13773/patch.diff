@@ -1,0 +1,92 @@
+diff --git a/sympy/matrices/common.py b/sympy/matrices/common.py
+index 379a2917a..35e71f47a 100644
+--- a/sympy/matrices/common.py
++++ b/sympy/matrices/common.py
+@@ -1973,6 +1973,10 @@ def __div__(self, other):
+ 
+     @call_highest_priority('__rmatmul__')
+     def __matmul__(self, other):
++        other = _matrixify(other)
++        if not getattr(other, 'is_Matrix', False) and \
++                not getattr(other, 'is_MatrixLike', False):
++            raise ValueError("Scalar operands are not allowed, use '*' instead")
+         return self.__mul__(other)
+ 
+     @call_highest_priority('__rmul__')
+@@ -2068,6 +2072,10 @@ def __radd__(self, other):
+ 
+     @call_highest_priority('__matmul__')
+     def __rmatmul__(self, other):
++        other = _matrixify(other)
++        if not getattr(other, 'is_Matrix', False) and \
++                not getattr(other, 'is_MatrixLike', False):
++            raise ValueError("Scalar operands are not allowed, use '*' instead")
+         return self.__rmul__(other)
+ 
+     @call_highest_priority('__mul__')
+diff --git a/sympy/matrices/expressions/matexpr.py b/sympy/matrices/expressions/matexpr.py
+index 92627132e..53cf7bac3 100644
+--- a/sympy/matrices/expressions/matexpr.py
++++ b/sympy/matrices/expressions/matexpr.py
+@@ -110,8 +110,11 @@ def __mul__(self, other):
+         return MatMul(self, other).doit()
+ 
+     @_sympifyit('other', NotImplemented)
+-    @call_highest_priority('__rmul__')
++    @call_highest_priority('__rmatmul__')
+     def __matmul__(self, other):
++        if not isinstance(other, MatrixExpr) and \
++                not getattr(other, 'is_Matrix', False):
++            raise ValueError("Scalar operands are not allowed, use '*' instead")
+         return MatMul(self, other).doit()
+ 
+     @_sympifyit('other', NotImplemented)
+@@ -120,8 +123,11 @@ def __rmul__(self, other):
+         return MatMul(other, self).doit()
+ 
+     @_sympifyit('other', NotImplemented)
+-    @call_highest_priority('__mul__')
++    @call_highest_priority('__matmul__')
+     def __rmatmul__(self, other):
++        if not isinstance(other, MatrixExpr) and \
++                not getattr(other, 'is_Matrix', False):
++            raise ValueError("Scalar operands are not allowed, use '*' instead")
+         return MatMul(other, self).doit()
+ 
+     @_sympifyit('other', NotImplemented)
+diff --git a/sympy/matrices/tests/test_commonmatrix.py b/sympy/matrices/tests/test_commonmatrix.py
+index 27d972646..d00432639 100644
+--- a/sympy/matrices/tests/test_commonmatrix.py
++++ b/sympy/matrices/tests/test_commonmatrix.py
+@@ -668,11 +668,8 @@ def test_multiplication():
+     except SyntaxError:
+         pass
+     else:
+-        assert isinstance(c, ArithmeticOnlyMatrix)
+-        assert c[0, 0] == 5
+-        assert c[0, 1] == 2*5
+-        assert c[1, 0] == 3*5
+-        assert c[1, 1] == 0
++        raises(ValueError, lambda: 5 @ b)
++        raises(ValueError, lambda: b @ 5)
+ 
+ def test_power():
+     raises(NonSquareMatrixError, lambda: Matrix((1, 2))**2)
+diff --git a/sympy/matrices/tests/test_matrices.py b/sympy/matrices/tests/test_matrices.py
+index ed4924b73..77b8a6cf1 100644
+--- a/sympy/matrices/tests/test_matrices.py
++++ b/sympy/matrices/tests/test_matrices.py
+@@ -182,11 +182,8 @@ def test_multiplication():
+     except SyntaxError:
+         pass
+     else:
+-        assert isinstance(c, Matrix)
+-        assert c[0, 0] == 5
+-        assert c[0, 1] == 2*5
+-        assert c[1, 0] == 3*5
+-        assert c[1, 1] == 0
++        raises(ValueError, lambda: 5 @ b)
++        raises(ValueError, lambda: b @ 5)
+ 
+ 
+ def test_power():

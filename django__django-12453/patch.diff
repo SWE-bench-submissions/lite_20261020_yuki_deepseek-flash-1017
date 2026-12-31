@@ -1,0 +1,69 @@
+diff --git a/django/db/backends/base/creation.py b/django/db/backends/base/creation.py
+index c50fc90171..316c9ce376 100644
+--- a/django/db/backends/base/creation.py
++++ b/django/db/backends/base/creation.py
+@@ -5,7 +5,7 @@ from io import StringIO
+ from django.apps import apps
+ from django.conf import settings
+ from django.core import serializers
+-from django.db import router
++from django.db import router, transaction
+ 
+ # The prefix to put on the default database name when creating
+ # the test database.
+@@ -126,8 +126,18 @@ class BaseDatabaseCreation:
+         the serialize_db_to_string() method.
+         """
+         data = StringIO(data)
+-        for obj in serializers.deserialize("json", data, using=self.connection.alias):
+-            obj.save()
++        table_names = set()
++        # Load data in a transaction to handle forward references and cycles.
++        with transaction.atomic(using=self.connection.alias):
++            # Disable constraint checks, because some databases (MySQL) doesn't
++            # support deferred checks.
++            with self.connection.constraint_checks_disabled():
++                for obj in serializers.deserialize("json", data, using=self.connection.alias):
++                    obj.save()
++                    table_names.add(obj.object._meta.db_table)
++            # Manually check for any invalid keys that might have been added,
++            # because constraint checks were disabled.
++            self.connection.check_constraints(table_names=table_names)
+ 
+     def _get_database_display_str(self, verbosity, database_name):
+         """
+diff --git a/tests/backends/test_serialized_rollback.py b/tests/backends/test_serialized_rollback.py
+new file mode 100644
+index 0000000000..ebbe99baa1
+--- /dev/null
++++ b/tests/backends/test_serialized_rollback.py
+@@ -0,0 +1,29 @@
++import datetime
++
++from django.core import serializers
++from django.db import connection
++from django.test import TransactionTestCase
++
++from .models import Article, Reporter
++
++
++class SerializeDBFromStringTests(TransactionTestCase):
++    available_apps = ['backends']
++
++    def test_forward_references(self):
++        """
++        deserialize_db_from_string() loads objects even if an object
++        referencing a foreign key is restored before the referenced object.
++        """
++        reporter = Reporter.objects.create(first_name='John', last_name='Doe')
++        article = Article.objects.create(
++            headline='Article',
++            pub_date=datetime.date(2020, 1, 1),
++            reporter=reporter,
++        )
++        # The article referencing the reporter is serialized first.
++        data = serializers.serialize('json', [article, reporter])
++        Article.objects.all().delete()
++        Reporter.objects.all().delete()
++        connection.creation.deserialize_db_from_string(data)
++        self.assertEqual(Article.objects.get().reporter, Reporter.objects.get())

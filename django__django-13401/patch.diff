@@ -1,0 +1,75 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 28374272f4..cea312d07e 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -513,20 +513,33 @@ class Field(RegisterLookupMixin):
+         name, path, args, kwargs = self.deconstruct()
+         return self.__class__(*args, **kwargs)
+ 
++    def _model_ordering_key(self):
++        # Fields that don't belong to a model have no model to compare with;
++        # sorting them first keeps their previous creation order intact.
++        model = getattr(self, 'model', None)
++        return model._meta.label if model is not None else ''
++
+     def __eq__(self, other):
+         # Needed for @total_ordering
+         if isinstance(other, Field):
+-            return self.creation_counter == other.creation_counter
++            return (
++                self.creation_counter == other.creation_counter and
++                getattr(self, 'model', None) == getattr(other, 'model', None)
++            )
+         return NotImplemented
+ 
+     def __lt__(self, other):
+         # This is needed because bisect does not take a comparison function.
+         if isinstance(other, Field):
++            if self.creation_counter == other.creation_counter:
++                # Fields with the same creation_counter (e.g. inherited from
++                # an abstract model) are ordered by the model they belong to.
++                return self._model_ordering_key() < other._model_ordering_key()
+             return self.creation_counter < other.creation_counter
+         return NotImplemented
+ 
+     def __hash__(self):
+-        return hash(self.creation_counter)
++        return hash((self.creation_counter, getattr(self, 'model', None)))
+ 
+     def __deepcopy__(self, memodict):
+         # We don't have to deepcopy very much here, since most things are not
+diff --git a/tests/model_fields/tests.py b/tests/model_fields/tests.py
+index b97c99d42d..00341ee0d9 100644
+--- a/tests/model_fields/tests.py
++++ b/tests/model_fields/tests.py
+@@ -90,6 +90,30 @@ class BasicFieldTests(SimpleTestCase):
+         self.assertIsNotNone(f1)
+         self.assertNotIn(f2, (None, 1, ''))
+ 
++    def test_field_equality_across_models(self):
++        class AbstractModel(models.Model):
++            class Meta:
++                abstract = True
++                app_label = 'model_fields'
++            myfield = models.IntegerField()
++
++        class Model1(AbstractModel):
++            class Meta:
++                app_label = 'model_fields'
++
++        class Model2(AbstractModel):
++            class Meta:
++                app_label = 'model_fields'
++
++        field1 = Model1._meta.get_field('myfield')
++        field2 = Model2._meta.get_field('myfield')
++        # Fields inherited from the same abstract model aren't equal.
++        self.assertNotEqual(field1, field2)
++        self.assertEqual(len({field1, field2}), 2)
++        # A field is equal to itself.
++        self.assertEqual(field1, field1)
++        self.assertEqual(len({field1, field1}), 1)
++
+     def test_field_instance_is_picklable(self):
+         """Field instances can be pickled."""
+         field = models.Field(max_length=100, default='a string')

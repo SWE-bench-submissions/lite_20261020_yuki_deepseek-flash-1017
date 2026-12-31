@@ -1,0 +1,37 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index 25c3b44250..5d6935affb 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -143,6 +143,10 @@ def iter_modules_and_files(modules, extra_files):
+             # The module could have been removed, don't fail loudly if this
+             # is the case.
+             continue
++        except ValueError:
++            # File names with embedded null bytes are invalid and can't be
++            # resolved, skip them instead of crashing the reloader.
++            continue
+         results.add(resolved_path)
+     return frozenset(results)
+ 
+diff --git a/tests/utils_tests/test_autoreload.py b/tests/utils_tests/test_autoreload.py
+index 1ea019ac7a..4f7b64051c 100644
+--- a/tests/utils_tests/test_autoreload.py
++++ b/tests/utils_tests/test_autoreload.py
+@@ -140,6 +140,17 @@ class TestIterModulesAndFiles(SimpleTestCase):
+         fake_main = types.ModuleType('__main__')
+         self.assertEqual(autoreload.iter_modules_and_files((fake_main,), frozenset()), frozenset())
+ 
++    def test_paths_with_null_bytes_are_ignored(self):
++        fake_main = types.ModuleType('__main__')
++        fake_main.__file__ = 'with\0null.py'
++        self.assertEqual(autoreload.iter_modules_and_files((fake_main,), frozenset()), frozenset())
++
++    def test_extra_files_with_null_bytes_are_ignored(self):
++        self.assertEqual(
++            autoreload.iter_modules_and_files((), frozenset({'with\0null.py'})),
++            frozenset(),
++        )
++
+ 
+ class TestCommonRoots(SimpleTestCase):
+     def test_common_roots(self):

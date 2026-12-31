@@ -1,0 +1,19 @@
+# Reproduction configuration for the recorded October 20 run.
+# Supply DEEPSEEK_API_KEY in your environment; no credentials are stored here.
+api_key_env = "DEEPSEEK_API_KEY"
+protocol = "chat_completions"
+
+[settings]
+llm_provider = "deepseek"
+llm_base_url = "https://api.deepseek.com"
+llm_model = "deepseek-flash"
+llm_temperature = 0.7
+llm_max_retries = 2
+llm_thinking_enabled = true
+llm_reasoning_effort = "high"
+llm_max_output_tokens = 393216
+llm_timeout_seconds = inf
+context_compact_trigger_tokens = 1048576
+
+[profile]
+context_window_tokens = 1048576

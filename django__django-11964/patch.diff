@@ -1,0 +1,35 @@
+diff --git a/django/db/models/enums.py b/django/db/models/enums.py
+index bbe362a6ab..ae20ef6d93 100644
+--- a/django/db/models/enums.py
++++ b/django/db/models/enums.py
+@@ -60,7 +60,13 @@ class ChoicesMeta(enum.EnumMeta):
+ 
+ class Choices(enum.Enum, metaclass=ChoicesMeta):
+     """Class for creating enumerated choices."""
+-    pass
++
++    def __str__(self):
++        """
++        Use value when cast to str, so that Choices set as model instance
++        attributes are rendered as expected in templates and similar contexts.
++        """
++        return str(self.value)
+ 
+ 
+ class IntegerChoices(int, Choices):
+diff --git a/docs/releases/3.1.txt b/docs/releases/3.1.txt
+index 70297b5311..b96a700e34 100644
+--- a/docs/releases/3.1.txt
++++ b/docs/releases/3.1.txt
+@@ -250,6 +250,11 @@ Miscellaneous
+   ``django.db.models.query``, ``django.db.models.sql``, and
+   ``django.db.models.sql.datastructures`` are removed.
+ 
++* ``str()`` of a ``Choices`` value now returns its value rather than its
++  name (e.g. ``'FR'`` instead of ``'YearInSchool.FRESHMAN'``) so that
++  enumerated values set on model instances are rendered consistently with
++  the values retrieved from the database.
++
+ * The compatibility import of ``django.core.exceptions.FieldDoesNotExist`` in
+   ``django.db.models.fields`` is removed.
+ 

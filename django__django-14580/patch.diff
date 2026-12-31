@@ -1,0 +1,48 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index e19c881cda..0db6608dd5 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -273,8 +273,8 @@ class TupleSerializer(BaseSequenceSerializer):
+ class TypeSerializer(BaseSerializer):
+     def serialize(self):
+         special_cases = [
+-            (models.Model, "models.Model", []),
+-            (type(None), 'type(None)', []),
++            (models.Model, "models.Model", {"from django.db import models"}),
++            (type(None), 'type(None)', set()),
+         ]
+         for case, string, imports in special_cases:
+             if case is self.value:
+diff --git a/tests/migrations/test_writer.py b/tests/migrations/test_writer.py
+index a590ff4398..4ea6dbb658 100644
+--- a/tests/migrations/test_writer.py
++++ b/tests/migrations/test_writer.py
+@@ -658,6 +658,28 @@ class WriterTests(SimpleTestCase):
+     def test_serialize_type_none(self):
+         self.assertSerializedEqual(type(None))
+ 
++    def test_serialize_type_model(self):
++        self.assertSerializedEqual(models.Model)
++
++    def test_simple_migration_with_mixin_base(self):
++        """
++        A models.Model base next to a non-model base gets an import.
++        """
++        migration = type("Migration", (migrations.Migration,), {
++            "operations": [
++                migrations.CreateModel(
++                    "MyModel",
++                    [("id", models.AutoField(primary_key=True))],
++                    bases=(models.Model, object),
++                ),
++            ],
++        })
++        output = MigrationWriter(migration).as_string()
++        self.assertIn("bases=(models.Model, object)", output)
++        # The generated migration is valid Python (models is imported).
++        result = self.safe_exec(output)
++        self.assertIn("Migration", result)
++
+     def test_simple_migration(self):
+         """
+         Tests serializing a simple migration.

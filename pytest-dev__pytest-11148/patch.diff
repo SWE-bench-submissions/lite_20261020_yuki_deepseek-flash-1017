@@ -1,0 +1,124 @@
+diff --git a/changelog/11148.bugfix.rst b/changelog/11148.bugfix.rst
+new file mode 100644
+index 000000000..17eb5f7fc
+--- /dev/null
++++ b/changelog/11148.bugfix.rst
+@@ -0,0 +1,4 @@
++Fixed a bug where a module could be imported twice when using
++``--import-mode=importlib``: a module already present in :data:`sys.modules`
++is now reused instead of being executed again, so that module-level state is
++not duplicated.
+diff --git a/src/_pytest/pathlib.py b/src/_pytest/pathlib.py
+index e43310ef0..766c0996c 100644
+--- a/src/_pytest/pathlib.py
++++ b/src/_pytest/pathlib.py
+@@ -524,6 +524,16 @@ def import_path(
+     if mode is ImportMode.importlib:
+         module_name = module_name_from_path(path, root)
+ 
++        # If the module is already imported, return it instead of importing it
++        # again, so that everyone shares the same module object. This can happen
++        # when a module is imported normally (for example ``import pkg.mod``)
++        # and later imported by pytest itself (for example when collecting
++        # ``--doctest-modules``), which otherwise causes module-level state to
++        # be duplicated (#11148).
++        mod = sys.modules.get(module_name)
++        if mod is not None and _module_matches_path(mod, path):
++            return mod
++
+         for meta_importer in sys.meta_path:
+             spec = meta_importer.find_spec(module_name, [str(path.parent)])
+             if spec is not None:
+@@ -603,6 +613,21 @@ else:
+         return os.path.samefile(f1, f2)
+ 
+ 
++def _module_matches_path(module: ModuleType, path: Path) -> bool:
++    """Return whether the given module was imported from ``path``."""
++    module_file = getattr(module, "__file__", None)
++    if module_file is None:
++        return False
++    if module_file.endswith((".pyc", ".pyo")):
++        module_file = module_file[:-1]
++    if path.is_dir():
++        path = path.joinpath("__init__.py")
++    try:
++        return _is_same(str(path), module_file)
++    except OSError:
++        return False
++
++
+ def module_name_from_path(path: Path, root: Path) -> str:
+     """
+     Return a dotted module name based on the given path, anchored on root.
+diff --git a/testing/test_doctest.py b/testing/test_doctest.py
+index f189e8645..2e1cf5912 100644
+--- a/testing/test_doctest.py
++++ b/testing/test_doctest.py
+@@ -135,6 +135,36 @@ class TestDoctests:
+         reprec = pytester.inline_run("--doctest-modules", "--import-mode=importlib")
+         reprec.assertoutcome(passed=1)
+ 
++    def test_module_imported_once(self, pytester: Pytester):
++        """
++        A module imported by a test module is not imported a second time when
++        it is also collected as a doctest module (#11148).
++        """
++        pytester.makeini(
++            """
++            [pytest]
++            pythonpath = .
++            """
++        )
++        pytester.makepyfile(
++            **{
++                "pkg/__init__.py": "",
++                "pkg/a_test.py": """
++                    import sys
++                    from pkg import mod
++
++                    def test_imported_once():
++                        assert sys.modules['pkg.mod'] is mod
++                """,
++                "pkg/mod.py": """
++                    class Logger:
++                        store = None
++                """,
++            }
++        )
++        reprec = pytester.inline_run("--doctest-modules", "--import-mode=importlib")
++        reprec.assertoutcome(passed=1)
++
+     def test_new_pattern(self, pytester: Pytester):
+         p = pytester.maketxtfile(
+             xdoc="""
+diff --git a/testing/test_pathlib.py b/testing/test_pathlib.py
+index c15a81ea1..cd162c991 100644
+--- a/testing/test_pathlib.py
++++ b/testing/test_pathlib.py
+@@ -298,13 +298,13 @@ class TestImportPath:
+         assert "_src" in sys.modules
+         assert "_src.tests" in sys.modules
+ 
+-    def test_importmode_twice_is_different_module(
++    def test_importmode_twice_is_same_module(
+         self, simple_module: Path, tmp_path: Path
+     ) -> None:
+-        """`importlib` mode always returns a new module."""
++        """`importlib` mode returns the same module when imported twice (#11148)."""
+         module1 = import_path(simple_module, mode="importlib", root=tmp_path)
+         module2 = import_path(simple_module, mode="importlib", root=tmp_path)
+-        assert module1 is not module2
++        assert module1 is module2
+ 
+     def test_no_meta_path_found(
+         self, simple_module: Path, monkeypatch: MonkeyPatch, tmp_path: Path
+@@ -320,6 +320,8 @@ class TestImportPath:
+         monkeypatch.setattr(
+             importlib.util, "spec_from_file_location", lambda *args: None
+         )
++        # Remove the previously imported module, otherwise it would be reused.
++        monkeypatch.delitem(sys.modules, module.__name__)
+         with pytest.raises(ImportError):
+             import_path(simple_module, mode="importlib", root=tmp_path)
+ 

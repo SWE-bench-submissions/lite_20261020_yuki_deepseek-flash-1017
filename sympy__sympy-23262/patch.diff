@@ -1,0 +1,47 @@
+diff --git a/sympy/utilities/lambdify.py b/sympy/utilities/lambdify.py
+index da67263b19..9af24206e6 100644
+--- a/sympy/utilities/lambdify.py
++++ b/sympy/utilities/lambdify.py
+@@ -956,9 +956,13 @@ def _recursive_to_string(doprint, arg):
+         return doprint(arg)
+     elif iterable(arg):
+         if isinstance(arg, list):
+-            left, right = "[]"
++            left, right = "[", "]"
+         elif isinstance(arg, tuple):
+-            left, right = "()"
++            left, right = "(", ")"
++            # A single element tuple needs a trailing comma to be a tuple
++            # rather than a parenthesized expression
++            if len(arg) == 1:
++                right = ",)"
+         else:
+             raise NotImplementedError("unhandled type: %s, %s" % (type(arg), arg))
+         return left +', '.join(_recursive_to_string(doprint, e) for e in arg) + right
+diff --git a/sympy/utilities/tests/test_lambdify.py b/sympy/utilities/tests/test_lambdify.py
+index 023c2fb55a..012bb105ef 100644
+--- a/sympy/utilities/tests/test_lambdify.py
++++ b/sympy/utilities/tests/test_lambdify.py
+@@ -1350,6 +1350,22 @@ def test_issue_19764():
+ 
+     assert f(1).__class__ == numpy.ndarray
+ 
++def test_issue_23230():
++    # lambdify with a single element tuple should return a tuple, i.e. the
++    # generated code needs the trailing comma
++    import inspect
++
++    assert inspect.getsource(lambdify([], tuple([1]))) == \
++        'def _lambdifygenerated():\n    return (1,)\n'
++    assert inspect.getsource(lambdify([], tuple([1, 2]))) == \
++        'def _lambdifygenerated():\n    return (1, 2)\n'
++    assert lambdify([], tuple([1]))() == (1,)
++    assert lambdify([], ())() == ()
++    assert lambdify([], ([1], tuple([1])))() == ([1], (1,))
++
++    assert lambdastr((), tuple([1])) == 'lambda : ((1,))'
++
++
+ def test_issue_20070():
+     if not numba:
+         skip("numba not installed")

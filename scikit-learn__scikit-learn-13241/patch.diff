@@ -1,0 +1,81 @@
+diff --git a/doc/whats_new/v0.21.rst b/doc/whats_new/v0.21.rst
+index 36582d834..ddac1740d 100644
+--- a/doc/whats_new/v0.21.rst
++++ b/doc/whats_new/v0.21.rst
+@@ -86,6 +86,14 @@ Support for Python 3.4 and below has been officially dropped.
+   :issue:`11650` by :user:`Hossein Pourbozorg <hossein-pourbozorg>` and
+   :user:`Zijie (ZJ) Poh <zjpoh>`.
+ 
++- |Fix| The sign of the eigenvectors returned by
++  :class:`decomposition.KernelPCA` is now normalized, so that the component
++  with the largest absolute value is always positive. This makes the output
++  of :meth:`decomposition.KernelPCA.fit_transform` and
++  :meth:`decomposition.KernelPCA.transform` deterministic instead of
++  depending on the arbitrary sign convention of the eigensolver.
++  :issue:`11855`.
++
+ :mod:`sklearn.discriminant_analysis`
+ ....................................
+ 
+diff --git a/sklearn/decomposition/kernel_pca.py b/sklearn/decomposition/kernel_pca.py
+index bb91d0cbb..d56850bff 100644
+--- a/sklearn/decomposition/kernel_pca.py
++++ b/sklearn/decomposition/kernel_pca.py
+@@ -8,6 +8,7 @@ from scipy import linalg
+ from scipy.sparse.linalg import eigsh
+ 
+ from ..utils import check_random_state
++from ..utils.extmath import svd_flip
+ from ..utils.validation import check_is_fitted, check_array
+ from ..exceptions import NotFittedError
+ from ..base import BaseEstimator, TransformerMixin, _UnstableOn32BitMixin
+@@ -210,6 +211,10 @@ class KernelPCA(BaseEstimator, TransformerMixin, _UnstableOn32BitMixin):
+                                                 maxiter=self.max_iter,
+                                                 v0=v0)
+ 
++        # Flip eigenvectors' sign to enforce deterministic output
++        self.alphas_, _ = svd_flip(self.alphas_,
++                                   np.zeros_like(self.alphas_).T)
++
+         # sort eigenvectors in descending order
+         indices = self.lambdas_.argsort()[::-1]
+         self.lambdas_ = self.lambdas_[indices]
+diff --git a/sklearn/decomposition/tests/test_kernel_pca.py b/sklearn/decomposition/tests/test_kernel_pca.py
+index 4e4c5cb2b..c5a122f36 100644
+--- a/sklearn/decomposition/tests/test_kernel_pca.py
++++ b/sklearn/decomposition/tests/test_kernel_pca.py
+@@ -71,6 +71,34 @@ def test_kernel_pca_consistent_transform():
+     assert_array_almost_equal(transformed1, transformed2)
+ 
+ 
++def test_kernel_pca_deterministic_output():
++    # Non-regression test for the arbitrary sign of the eigenvectors returned
++    # by the eigensolvers: the sign is normalized so that the component with
++    # the largest absolute value is always positive.
++    rng = np.random.RandomState(0)
++    X = rng.rand(20, 10)
++
++    transformed = {}
++    for eigen_solver in ("dense", "arpack"):
++        for random_state in (0, 1):
++            kpca = KernelPCA(n_components=2, kernel="rbf",
++                             eigen_solver=eigen_solver,
++                             random_state=random_state)
++            X_transformed = kpca.fit_transform(X)
++            max_abs_rows = np.argmax(np.abs(X_transformed), axis=0)
++            assert_array_almost_equal(
++                X_transformed[max_abs_rows, range(X_transformed.shape[1])],
++                np.abs(X_transformed[max_abs_rows,
++                                     range(X_transformed.shape[1])]))
++            transformed[eigen_solver, random_state] = X_transformed
++
++    assert_array_almost_equal(transformed["dense", 0],
++                              transformed["arpack", 0])
++    assert_array_almost_equal(transformed["arpack", 0],
++                              transformed["arpack", 1])
++
++
++
+ def test_kernel_pca_sparse():
+     rng = np.random.RandomState(0)
+     X_fit = sp.csr_matrix(rng.random_sample((5, 4)))

@@ -1,0 +1,34 @@
+diff --git a/sympy/polys/domains/polynomialring.py b/sympy/polys/domains/polynomialring.py
+index 6e60b5e4a..e3eeda6af 100644
+--- a/sympy/polys/domains/polynomialring.py
++++ b/sympy/polys/domains/polynomialring.py
+@@ -5,7 +5,8 @@
+ from sympy.polys.domains.ring import Ring
+ from sympy.polys.domains.compositedomain import CompositeDomain
+ 
+-from sympy.polys.polyerrors import CoercionFailed, GeneratorsError
++from sympy.polys.polyerrors import (
++    CoercionFailed, ExactQuotientFailed, GeneratorsError)
+ from sympy.utilities import public
+ 
+ @public
+@@ -106,11 +107,16 @@ def from_FractionField(K1, a, K0):
+         """Convert a rational function to ``dtype``. """
+         denom = K0.denom(a)
+ 
+-        if denom.is_ground:
+-            return K1.from_PolynomialRing(K0.numer(a)/denom, K0.field.ring.to_domain())
+-        else:
++        if not denom.is_ground:
+             return None
+ 
++        try:
++            numer = K0.numer(a).exquo(denom)
++        except ExactQuotientFailed:
++            return None
++
++        return K1.from_PolynomialRing(numer, K0.field.ring.to_domain())
++
+     def get_field(self):
+         """Returns a field associated with `self`. """
+         return self.ring.to_field().to_domain()

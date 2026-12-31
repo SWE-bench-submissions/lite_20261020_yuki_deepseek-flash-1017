@@ -1,0 +1,49 @@
+diff --git a/django/db/models/lookups.py b/django/db/models/lookups.py
+index 9344979c56..fc4a38c4fe 100644
+--- a/django/db/models/lookups.py
++++ b/django/db/models/lookups.py
+@@ -463,6 +463,11 @@ class IsNull(BuiltinLookup):
+     prepare_rhs = False
+ 
+     def as_sql(self, compiler, connection):
++        if not isinstance(self.rhs, bool):
++            raise ValueError(
++                'The QuerySet value for an isnull lookup must be True or '
++                'False.'
++            )
+         sql, params = compiler.compile(self.lhs)
+         if self.rhs:
+             return "%s IS NULL" % sql, params
+diff --git a/docs/ref/models/querysets.txt b/docs/ref/models/querysets.txt
+index 219245576a..31bb495555 100644
+--- a/docs/ref/models/querysets.txt
++++ b/docs/ref/models/querysets.txt
+@@ -3269,7 +3269,8 @@ in the database <database-time-zone-definitions>`.
+ ~~~~~~~~~~
+ 
+ Takes either ``True`` or ``False``, which correspond to SQL queries of
+-``IS NULL`` and ``IS NOT NULL``, respectively.
++``IS NULL`` and ``IS NOT NULL``, respectively. Passing any other value raises
++a ``ValueError``.
+ 
+ Example::
+ 
+diff --git a/tests/lookup/tests.py b/tests/lookup/tests.py
+index 1958b995b2..b370214803 100644
+--- a/tests/lookup/tests.py
++++ b/tests/lookup/tests.py
+@@ -911,6 +911,14 @@ class LookupTests(TestCase):
+         self.assertTrue(Season.objects.filter(pk=season.pk, nulled_text_field__isnull=True))
+         self.assertTrue(Season.objects.filter(pk=season.pk, nulled_text_field=''))
+ 
++    def test_isnull_non_boolean_value(self):
++        msg = 'The QuerySet value for an isnull lookup must be True or False.'
++        tests = [1, 0, '1', '0', 'foo']
++        for value in tests:
++            with self.subTest(value=value):
++                with self.assertRaisesMessage(ValueError, msg):
++                    list(Season.objects.filter(nulled_text_field__isnull=value))
++
+     def test_pattern_lookups_with_substr(self):
+         a = Author.objects.create(name='John Smith', alias='Johx')
+         b = Author.objects.create(name='Rhonda Simpson', alias='sonx')

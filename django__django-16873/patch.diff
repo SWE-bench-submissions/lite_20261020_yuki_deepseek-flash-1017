@@ -1,0 +1,63 @@
+diff --git a/django/template/defaultfilters.py b/django/template/defaultfilters.py
+index 03676533b7..671971a846 100644
+--- a/django/template/defaultfilters.py
++++ b/django/template/defaultfilters.py
+@@ -587,7 +587,8 @@ def join(value, arg, autoescape=True):
+     try:
+         if autoescape:
+             value = [conditional_escape(v) for v in value]
+-        data = conditional_escape(arg).join(value)
++            arg = conditional_escape(arg)
++        data = arg.join(value)
+     except TypeError:  # Fail silently if arg isn't iterable.
+         return value
+     return mark_safe(data)
+diff --git a/tests/template_tests/filter_tests/test_join.py b/tests/template_tests/filter_tests/test_join.py
+index 08f68537ee..9f4577a5ca 100644
+--- a/tests/template_tests/filter_tests/test_join.py
++++ b/tests/template_tests/filter_tests/test_join.py
+@@ -1,4 +1,4 @@
+-from django.template.defaultfilters import join
++from django.template.defaultfilters import escape, join
+ from django.test import SimpleTestCase
+ from django.utils.safestring import mark_safe
+ 
+@@ -55,6 +55,29 @@ class JoinTests(SimpleTestCase):
+         )
+         self.assertEqual(output, "alpha & beta &amp; me")
+ 
++    @setup({"join09": "{{ some_list|join:some_var }}"})
++    def test_join09(self):
++        some_list = ["<p>Hello World!</p>", "beta & me", "<script>Hi!</script>"]
++        some_var = "<br/>"
++        output = self.engine.render_to_string(
++            "join09", {"some_list": some_list, "some_var": some_var}
++        )
++        self.assertEqual(output, escape(some_var.join(some_list)))
++
++    @setup(
++        {
++            "join10": "{% autoescape off %}{{ some_list|join:some_var }}"
++            "{% endautoescape %}"
++        }
++    )
++    def test_join10(self):
++        some_list = ["<p>Hello World!</p>", "beta & me", "<script>Hi!</script>"]
++        some_var = "<br/>"
++        output = self.engine.render_to_string(
++            "join10", {"some_list": some_list, "some_var": some_var}
++        )
++        self.assertEqual(output, some_var.join(some_list))
++
+ 
+ class FunctionTests(SimpleTestCase):
+     def test_list(self):
+@@ -69,7 +92,7 @@ class FunctionTests(SimpleTestCase):
+     def test_autoescape_off(self):
+         self.assertEqual(
+             join(["<a>", "<img>", "</a>"], "<br>", autoescape=False),
+-            "<a>&lt;br&gt;<img>&lt;br&gt;</a>",
++            "<a><br><img><br></a>",
+         )
+ 
+     def test_noniterable_arg(self):

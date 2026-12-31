@@ -1,0 +1,132 @@
+diff --git a/sympy/polys/monomials.py b/sympy/polys/monomials.py
+index 0e84403307..103f0ce76a 100644
+--- a/sympy/polys/monomials.py
++++ b/sympy/polys/monomials.py
+@@ -48,7 +48,7 @@ def itermonomials(variables, max_degrees, min_degrees=None):
+         >>> from sympy import symbols
+         >>> from sympy.polys.monomials import itermonomials
+         >>> from sympy.polys.orderings import monomial_key
+-        >>> from sympy.abc import x, y
++        >>> from sympy.abc import x, y, z
+ 
+         >>> sorted(itermonomials([x, y], 2), key=monomial_key('grlex', [y, x]))
+         [1, x, y, x**2, x*y, y**2]
+@@ -63,6 +63,12 @@ def itermonomials(variables, max_degrees, min_degrees=None):
+         >>> sorted(itermonomials([x, y], 2, 1), key=monomial_key('grlex', [y, x]))
+         [x, y, x**2, x*y, y**2]
+ 
++    Note that ``min_degrees`` restricts the *total* degree of the monomials,
++    not the degree of a single variable::
++
++        >>> sorted(itermonomials([x, y, z], 2, 2), key=monomial_key('grlex', [z, y, x]))
++        [x**2, x*y, y**2, x*z, y*z, z**2]
++
+     Case II. ``max_degrees`` and ``min_degrees`` are both lists
+     ===========================================================
+ 
+@@ -106,6 +112,8 @@ def itermonomials(variables, max_degrees, min_degrees=None):
+         if min_degrees is None:
+             min_degree = 0
+         else:
++            if is_sequence(min_degrees):
++                raise ValueError('min_degrees is not an integer')
+             if min_degrees < 0:
+                 raise ValueError("min_degrees can't be negative")
+             min_degree = min_degrees
+@@ -113,35 +121,29 @@ def itermonomials(variables, max_degrees, min_degrees=None):
+     if total_degree:
+         if min_degree > max_degree:
+             return
+-        if not variables or max_degree == 0:
++        if not variables:
++            # the only monomial in no variables is ``1``, of total degree 0
++            if min_degree == 0:
++                yield S.One
++            return
++        if max_degree == 0:
+             yield S.One
+             return
+         # Force to list in case of passed tuple or other incompatible collection
+-        variables = list(variables) + [S.One]
++        variables = list(variables)
+         if all(variable.is_commutative for variable in variables):
+-            monomials_list_comm = []
+-            for item in combinations_with_replacement(variables, max_degree):
+-                powers = dict()
+-                for variable in variables:
+-                    powers[variable] = 0
+-                for variable in item:
+-                    if variable != 1:
+-                        powers[variable] += 1
+-                if max(powers.values()) >= min_degree:
+-                    monomials_list_comm.append(Mul(*item))
+-            yield from set(monomials_list_comm)
++            for degree in range(min_degree, max_degree + 1):
++                for item in combinations_with_replacement(variables, degree):
++                    yield Mul(*item)
+         else:
+-            monomials_list_non_comm = []
+-            for item in product(variables, repeat=max_degree):
+-                powers = dict()
+-                for variable in variables:
+-                    powers[variable] = 0
+-                for variable in item:
+-                    if variable != 1:
+-                        powers[variable] += 1
+-                if max(powers.values()) >= min_degree:
+-                    monomials_list_non_comm.append(Mul(*item))
+-            yield from set(monomials_list_non_comm)
++            seen = set()
++            for degree in range(min_degree, max_degree + 1):
++                for item in product(variables, repeat=degree):
++                    monomial = Mul(*item)
++                    if monomial in seen:
++                        continue
++                    seen.add(monomial)
++                    yield monomial
+     else:
+         if any(min_degrees[i] > max_degrees[i] for i in range(n)):
+             raise ValueError('min_degrees[i] must be <= max_degrees[i] for all i')
+diff --git a/sympy/polys/tests/test_monomials.py b/sympy/polys/tests/test_monomials.py
+index 482cbee30d..976f7b50f9 100644
+--- a/sympy/polys/tests/test_monomials.py
++++ b/sympy/polys/tests/test_monomials.py
+@@ -35,6 +35,9 @@ def test_monomials():
+     assert set(itermonomials([], 0, 2)) == set()
+     assert set(itermonomials([], 0, 3)) == set()
+ 
++    assert set(itermonomials([], 2, 1)) == set()
++    assert set(itermonomials([], 2, 2)) == set()
++
+     raises(ValueError, lambda: set(itermonomials([], -1)))
+     raises(ValueError, lambda: set(itermonomials([x], -1)))
+     raises(ValueError, lambda: set(itermonomials([x, y], -1)))
+@@ -78,6 +81,28 @@ def test_monomials():
+                             x * i * j, x * j * i
+             }
+ 
++    # min_degree restricts the total degree, not the largest exponent
++    assert set(itermonomials([x, y], 3, 2)) == \
++            {x**2, x*y, y**2, x**3, x**2*y, x*y**2, y**3}
++    assert set(itermonomials([x, y, z], 3, 3)) == \
++            {x**3, x**2*y, x**2*z, x*y**2, x*y*z, x*z**2,
++                    y**3, y**2*z, y*z**2, z**3}
++    assert set(itermonomials([x, y, z], 2, 2)) == \
++            {x**2, x*y, x*z, y**2, y*z, z**2}
++
++    # every monomial is generated exactly once
++    for min_d, max_d, count in [(0, 0, 1), (0, 3, 20), (1, 3, 19),
++                                (2, 2, 6), (2, 4, 31), (3, 3, 10)]:
++        monomials = list(itermonomials([x, y, z], max_d, min_d))
++        assert len(monomials) == count
++        assert len(set(monomials)) == count
++
++    assert set(itermonomials([i, j], 2, 1)) == \
++            {i, j, i**2, i*j, j*i, j**2}
++    assert set(itermonomials([x, i], 2, 2)) == {x**2, x*i, i**2}
++
++    raises(ValueError, lambda: set(itermonomials([x, y], 3, [1, 1])))
++
+     # degree_list tests
+     assert set(itermonomials([], [])) == {S.One}
+ 

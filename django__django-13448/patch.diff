@@ -1,0 +1,56 @@
+diff --git a/django/db/backends/base/creation.py b/django/db/backends/base/creation.py
+index 503f7f56fd..930a4f4d8b 100644
+--- a/django/db/backends/base/creation.py
++++ b/django/db/backends/base/creation.py
+@@ -74,7 +74,9 @@ class BaseDatabaseCreation:
+         # and store it on the connection. This slightly horrific process is so people
+         # who are testing on databases without transactions or who are using
+         # a TransactionTestCase still get a clean database on every test run.
+-        if serialize:
++        # Serialization is skipped when migrations are disabled because the
++        # tables may not have been created.
++        if serialize and self.connection.settings_dict['TEST'].get('MIGRATE', True):
+             self.connection._test_serialized_contents = self.serialize_db_to_string()
+ 
+         call_command('createcachetable', database=self.connection.alias)
+@@ -101,6 +103,7 @@ class BaseDatabaseCreation:
+         def get_objects():
+             from django.db.migrations.loader import MigrationLoader
+             loader = MigrationLoader(self.connection)
++            table_names = set(self.connection.introspection.table_names())
+             for app_config in apps.get_app_configs():
+                 if (
+                     app_config.models_module is not None and
+@@ -110,7 +113,8 @@ class BaseDatabaseCreation:
+                     for model in app_config.get_models():
+                         if (
+                             model._meta.can_migrate(self.connection) and
+-                            router.allow_migrate_model(self.connection.alias, model)
++                            router.allow_migrate_model(self.connection.alias, model) and
++                            model._meta.db_table in table_names
+                         ):
+                             queryset = model._default_manager.using(
+                                 self.connection.alias,
+diff --git a/django/test/utils.py b/django/test/utils.py
+index 4f4ce99967..1ca5b6149e 100644
+--- a/django/test/utils.py
++++ b/django/test/utils.py
+@@ -176,11 +176,17 @@ def setup_databases(verbosity, interactive, *, time_keeper=None, keepdb=False, d
+             if first_alias is None:
+                 first_alias = alias
+                 with time_keeper.timed("  Creating '%s'" % alias):
++                    # Don't serialize the test database if migrations are
++                    # disabled, as the tables may not have been created.
++                    serialize = (
++                        connection.settings_dict['TEST'].get('SERIALIZE', True) and
++                        connection.settings_dict['TEST'].get('MIGRATE', True)
++                    )
+                     connection.creation.create_test_db(
+                         verbosity=verbosity,
+                         autoclobber=not interactive,
+                         keepdb=keepdb,
+-                        serialize=connection.settings_dict['TEST'].get('SERIALIZE', True),
++                        serialize=serialize,
+                     )
+                 if parallel > 1:
+                     for index in range(parallel):

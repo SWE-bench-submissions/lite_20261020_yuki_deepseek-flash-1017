@@ -1,0 +1,161 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 66461181d0..9b55cc75ad 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -1102,6 +1102,7 @@ def _print_BasisDependent(self, expr):
+             return prettyForm(expr.zero._pretty_form)
+         o1 = []
+         vectstrs = []
++        baselines = []
+         if isinstance(expr, Vector):
+             items = expr.separate().items()
+         else:
+@@ -1115,18 +1116,21 @@ def _print_BasisDependent(self, expr):
+                 if v == 1:
+                     o1.append("" +
+                               k._pretty_form)
++                    baselines.append(0)
+                 #Same for -1
+                 elif v == -1:
+                     o1.append("(-1) " +
+                               k._pretty_form)
++                    baselines.append(0)
+                 #For a general expr
+                 else:
+                     #We always wrap the measure numbers in
+                     #parentheses
+-                    arg_str = self._print(
+-                        v).parens()[0]
++                    arg = self._print(v)
++                    arg_str, baseline = arg.parens()
+ 
+                     o1.append(arg_str + ' ' + k._pretty_form)
++                    baselines.append(baseline)
+                 vectstrs.append(k._pretty_form)
+ 
+         #outstr = u("").join(o1)
+@@ -1144,32 +1148,30 @@ def _print_BasisDependent(self, expr):
+             if '\n' in partstr:
+                 tempstr = partstr
+                 tempstr = tempstr.replace(vectstrs[i], '')
+-                if '\N{right parenthesis extension}' in tempstr:   # If scalar is a fraction
+-                    for paren in range(len(tempstr)):
+-                        flag[i] = 1
+-                        if tempstr[paren] == '\N{right parenthesis extension}':
+-                            tempstr = tempstr[:paren] + '\N{right parenthesis extension}'\
+-                                         + ' '  + vectstrs[i] + tempstr[paren + 1:]
+-                            break
+-                elif '\N{RIGHT PARENTHESIS LOWER HOOK}' in tempstr:
+-                    flag[i] = 1
+-                    tempstr = tempstr.replace('\N{RIGHT PARENTHESIS LOWER HOOK}',
+-                                        '\N{RIGHT PARENTHESIS LOWER HOOK}'
+-                                        + ' ' + vectstrs[i])
+-                else:
+-                    tempstr = tempstr.replace('\N{RIGHT PARENTHESIS UPPER HOOK}',
+-                                        '\N{RIGHT PARENTHESIS UPPER HOOK}'
+-                                        + ' ' + vectstrs[i])
+-                o1[i] = tempstr
++                # The basis vector has to be appended to the closing bracket
++                # of the measure number and not somewhere in its middle. The
++                # baseline of the pretty form of the measure number gives the
++                # row on which the closing bracket is located, e.g. the row of
++                # the fraction bar for a fraction.
++                flag[i] = baselines[i]
++                lines = tempstr.split('\n')
++                line = lines[flag[i]]
++                # the closing bracket is the last non-blank character
++                pos = len(line.rstrip())
++                lines[flag[i]] = line[:pos] + ' ' + vectstrs[i] + line[pos:]
++                o1[i] = '\n'.join(lines)
+ 
+         o1 = [x.split('\n') for x in o1]
+         n_newlines = max([len(x) for x in o1])  # Width of part in its pretty form
+ 
+-        if 1 in flag:                           # If there was a fractional scalar
++        if any(flag):                           # Scalar spans rows
++            # all the parts which span several rows share a common baseline,
++            # so the single row parts are moved down to that same row
++            baseline = max(flag)
+             for i, parts in enumerate(o1):
+                 if len(parts) == 1:             # If part has no newline
+-                    parts.insert(0, ' ' * (len(parts[0])))
+-                    flag[i] = 1
++                    parts[0:0] = [' ' * (len(parts[0]))] * baseline
++                    flag[i] = baseline
+ 
+         for i, parts in enumerate(o1):
+             lengths.append(len(parts[flag[i]]))
+diff --git a/sympy/printing/pretty/tests/test_pretty.py b/sympy/printing/pretty/tests/test_pretty.py
+index 239c2f4e60..c14734cead 100644
+--- a/sympy/printing/pretty/tests/test_pretty.py
++++ b/sympy/printing/pretty/tests/test_pretty.py
+@@ -7013,8 +7013,8 @@ def test_issue_12675():
+     ucode_str = \
+ """\
+ ⎛   t⎞    \n\
+-⎜⎛x⎞ ⎟ j_e\n\
+-⎜⎜─⎟ ⎟    \n\
++⎜⎛x⎞ ⎟    \n\
++⎜⎜─⎟ ⎟ j_e\n\
+ ⎝⎝y⎠ ⎠    \
+ """
+     assert upretty((x/y)**t*e.j) == ucode_str
+diff --git a/sympy/vector/tests/test_printing.py b/sympy/vector/tests/test_printing.py
+index b4a786d7a6..d498a99fb8 100644
+--- a/sympy/vector/tests/test_printing.py
++++ b/sympy/vector/tests/test_printing.py
+@@ -1,5 +1,7 @@
+ # -*- coding: utf-8 -*-
+ from sympy.core.function import Function
++from sympy.core.symbol import symbols
++from sympy.functions.elementary.trigonometric import cos, sin
+ from sympy.integrals.integrals import Integral
+ from sympy.printing.latex import latex
+ from sympy.printing.pretty import pretty as xpretty
+@@ -135,6 +137,46 @@ def test_pretty_print_unicode_v():
+     assert upretty(d[10]) == '(cos(a)) (i_C|k_N) + (-sin(a)) (j_C|k_N)'
+ 
+ 
++def test_pretty_print_unicode_v_basis_vector_placement():
++    # The basis vector has to be attached to the closing bracket of its
++    # measure number and not inserted somewhere in the middle of it.
++    A = CoordSys3D('A')
++    t, ten = symbols('t'), symbols('10', positive=True)
++
++    # A fraction whose numerator spans several rows
++    ucode_str = \
++"""\
++⎛   ⎛y_A⎞⎞    \n\
++⎜sin⎜───⎟⎟ i_A\n\
++⎜   ⎜  3⎟⎟    \n\
++⎝   ⎝10 ⎠⎠    \
++"""
++    assert upretty(sin(A.y/ten**3)*A.i) == ucode_str
++
++    ucode_str = \
++"""\
++⎛     ⎛y_A⎞    ⎛  5  ⎞⎞    \n\
++⎜2⋅sin⎜───⎟⋅cos⎝10 ⋅t⎠⎟    \n\
++⎜     ⎜  3⎟           ⎟    \n\
++⎜     ⎝10 ⎠           ⎟    \n\
++⎜─────────────────────⎟ i_A\n\
++⎜           4         ⎟    \n\
++⎝         10          ⎠    \
++"""
++    assert upretty(2*sin(A.y/ten**3)*cos(ten**5*t)/ten**4*A.i) == ucode_str
++
++    # A sum of a fractional measure number and a basis vector
++    ucode_str = \
++"""\
++⎛   ⎛x_A⎞⎞          \n\
++⎜sin⎜───⎟⎟          \n\
++⎜   ⎝y_A⎠⎟          \n\
++⎜────────⎟ i_A + j_A\n\
++⎝cos(x_A)⎠          \
++"""
++    assert upretty(sin(A.x/A.y)/cos(A.x)*A.i + A.j) == ucode_str
++
++
+ def test_latex_printing():
+     assert latex(v[0]) == '\\mathbf{\\hat{0}}'
+     assert latex(v[1]) == '\\mathbf{\\hat{i}_{N}}'

@@ -1,0 +1,44 @@
+diff --git a/lib/matplotlib/axis.py b/lib/matplotlib/axis.py
+index e6e7e29f11..60c7987563 100644
+--- a/lib/matplotlib/axis.py
++++ b/lib/matplotlib/axis.py
+@@ -1239,11 +1239,15 @@ class Axis(martist.Artist):
+ 
+         if emit:
+             self.axes.callbacks.process(f"{name}lim_changed", self.axes)
+-            # Call all of the other axes that are shared with this one
++            # Call all of the other axes that are shared with this one.  The
++            # limits of the shared axes are set with emit=False to avoid
++            # recursing, but the callbacks of those axes must still be
++            # notified of the change.
+             for other in self._get_shared_axes():
+                 if other is not self.axes:
+                     other._axis_map[name]._set_lim(
+                         v0, v1, emit=False, auto=auto)
++                    other.callbacks.process(f"{name}lim_changed", other)
+                     if other.figure != self.figure:
+                         other.figure.canvas.draw_idle()
+ 
+diff --git a/lib/matplotlib/tests/test_axes.py b/lib/matplotlib/tests/test_axes.py
+index baef9ac09a..eaeb854a5f 100644
+--- a/lib/matplotlib/tests/test_axes.py
++++ b/lib/matplotlib/tests/test_axes.py
+@@ -8794,3 +8794,18 @@ def test_set_secondary_axis_color():
+     assert mcolors.same_color(sax.xaxis.get_tick_params()["color"], "red")
+     assert mcolors.same_color(sax.xaxis.get_tick_params()["labelcolor"], "red")
+     assert mcolors.same_color(sax.xaxis.label.get_color(), "red")
++
++
++def test_shared_axes_xlim_changed_callback():
++    fig, (ax1, ax2) = plt.subplots(2, sharex=True)
++    events = []
++    for ax in (ax1, ax2):
++        ax.callbacks.connect("xlim_changed", events.append)
++    ax1.set_xlim(1, 2)
++    assert events == [ax1, ax2]
++    events.clear()
++    ax2.set_xlim(3, 4)
++    assert events == [ax2, ax1]
++    events.clear()
++    ax1.set_xlim(5, 6, emit=False)
++    assert events == []

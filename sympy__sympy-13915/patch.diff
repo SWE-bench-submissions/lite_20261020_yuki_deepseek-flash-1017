@@ -1,0 +1,19 @@
+diff --git a/sympy/core/add.py b/sympy/core/add.py
+index 28ba35818..f60f4ccaa 100644
+--- a/sympy/core/add.py
++++ b/sympy/core/add.py
+@@ -242,8 +242,12 @@ def flatten(cls, seq):
+             # change the zoo nature; adding an infinite qualtity would result
+             # in a NaN condition if it had sign opposite of the infinite
+             # portion of zoo, e.g., infinite_real - infinite_real.
+-            newseq = [c for c in newseq if not (c.is_finite and
+-                                                c.is_real is not None)]
++            # Only terms that are known to be infinite can change the zoo
++            # nature, so all the others are absorbed by zoo; keeping them
++            # would mask the fact that an expression is undefined, e.g. the
++            # substitution b -> a in (1/(a + b) + 1/(a - b))/
++            # (1/(a + b) - 1/(a - b)) would give 1 instead of nan.
++            newseq = [c for c in newseq if c.is_finite is False]
+ 
+         # process O(x)
+         if order_factors:

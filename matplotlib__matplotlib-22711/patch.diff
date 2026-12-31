@@ -1,0 +1,62 @@
+diff --git a/lib/matplotlib/tests/test_widgets.py b/lib/matplotlib/tests/test_widgets.py
+index a19770e3b0..216609b697 100644
+--- a/lib/matplotlib/tests/test_widgets.py
++++ b/lib/matplotlib/tests/test_widgets.py
+@@ -1120,6 +1120,26 @@ def test_range_slider(orientation):
+     assert_allclose(slider.val, [0.1, 0.34])
+ 
+ 
++@pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
++def test_range_slider_same_init_values(orientation):
++    if orientation == "vertical":
++        idx = [1, 0, 3, 2]
++    else:
++        idx = [0, 1, 2, 3]
++
++    fig, ax = plt.subplots()
++
++    slider = widgets.RangeSlider(
++        ax=ax, label="", valmin=0.0, valmax=1.0, orientation=orientation,
++        valinit=[0, 0]
++    )
++    box = slider.poly.get_extents().transformed(ax.transAxes.inverted())
++    assert_allclose(box.get_points().flatten()[idx], [0, 0.25, 0, 0.75])
++
++    # Check initial value is set correctly
++    assert_allclose(slider.val, (0, 0))
++
++
+ def check_polygon_selector(event_sequence, expected_result, selections_count,
+                            **kwargs):
+     """
+diff --git a/lib/matplotlib/widgets.py b/lib/matplotlib/widgets.py
+index da5b40a5ef..f5d8767ba2 100644
+--- a/lib/matplotlib/widgets.py
++++ b/lib/matplotlib/widgets.py
+@@ -897,19 +897,15 @@ class RangeSlider(SliderBase):
+         _api.check_shape((2,), val=val)
+         val[0] = self._min_in_bounds(val[0])
+         val[1] = self._max_in_bounds(val[1])
+-        xy = self.poly.xy
++        # Rebuild the vertices from scratch: the polygon created in __init__
++        # only has 4 vertices when the initial values are equal (the closing
++        # vertex is dropped for a zero-width span).
+         if self.orientation == "vertical":
+-            xy[0] = .25, val[0]
+-            xy[1] = .25, val[1]
+-            xy[2] = .75, val[1]
+-            xy[3] = .75, val[0]
+-            xy[4] = .25, val[0]
++            xy = [[.25, val[0]], [.25, val[1]], [.75, val[1]],
++                  [.75, val[0]], [.25, val[0]]]
+         else:
+-            xy[0] = val[0], .25
+-            xy[1] = val[0], .75
+-            xy[2] = val[1], .75
+-            xy[3] = val[1], .25
+-            xy[4] = val[0], .25
++            xy = [[val[0], .25], [val[0], .75], [val[1], .75],
++                  [val[1], .25], [val[0], .25]]
+         self.poly.xy = xy
+         self.valtext.set_text(self._format(val))
+         if self.drawon:

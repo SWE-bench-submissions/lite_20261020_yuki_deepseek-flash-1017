@@ -1,0 +1,42 @@
+diff --git a/django/views/static.py b/django/views/static.py
+index 1c558a53ff..1b23b5cb56 100644
+--- a/django/views/static.py
++++ b/django/views/static.py
+@@ -135,6 +135,6 @@ def was_modified_since(header=None, mtime=0, size=0):
+             raise ValueError
+         if int(mtime) > header_mtime:
+             raise ValueError
+-    except (AttributeError, ValueError, OverflowError):
++    except (AttributeError, TypeError, ValueError, OverflowError):
+         return True
+     return False
+diff --git a/tests/view_tests/tests/test_static.py b/tests/view_tests/tests/test_static.py
+index 5ec054bf30..0e11ff40af 100644
+--- a/tests/view_tests/tests/test_static.py
++++ b/tests/view_tests/tests/test_static.py
+@@ -52,6 +52,16 @@ class StaticTests(SimpleTestCase):
+         self.assertEqual("application/octet-stream", response.headers["Content-Type"])
+         response.close()
+ 
++    def test_empty_if_modified_since(self):
++        """Handle an empty If-Modified-Since value gracefully."""
++        file_name = "file.txt"
++        response = self.client.get(
++            "/%s/%s" % (self.prefix, file_name), HTTP_IF_MODIFIED_SINCE=""
++        )
++        response_content = b"".join(response)
++        with open(path.join(media_dir, file_name), "rb") as fp:
++            self.assertEqual(fp.read(), response_content)
++
+     def test_copes_with_empty_path_component(self):
+         file_name = "file.txt"
+         response = self.client.get("/%s//%s" % (self.prefix, file_name))
+@@ -191,3 +201,8 @@ class StaticUtilsTests(unittest.TestCase):
+         mtime = 1343416141.107817
+         header = http_date(mtime)
+         self.assertFalse(was_modified_since(header, mtime))
++
++    def test_was_modified_since_empty_header(self):
++        mtime = 1343416141
++        self.assertIs(was_modified_since(header="", mtime=mtime), True)
++        self.assertIs(was_modified_since(header=None, mtime=mtime), True)

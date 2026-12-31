@@ -1,0 +1,66 @@
+diff --git a/CHANGES b/CHANGES
+index 36e5cc77b..da5355cda 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -58,6 +58,7 @@ Bugs fixed
+ * #7894: gettext: Wrong source info is shown when using rst_epilog
+ * #7691: linkcheck: HEAD requests are not used for checking
+ * #7928: py domain: failed to resolve a type annotation for the attribute
++* #7975: index: a symbol index entry is grouped into two "Symbols" sections
+ * #7968: i18n: The content of ``math`` directive is interpreted as reST on
+   translation
+ * #7869: :rst:role:`abbr` role without an explanation will show the explanation
+diff --git a/sphinx/environment/adapters/indexentries.py b/sphinx/environment/adapters/indexentries.py
+index 5af213932..faf4de5cb 100644
+--- a/sphinx/environment/adapters/indexentries.py
++++ b/sphinx/environment/adapters/indexentries.py
+@@ -110,6 +110,12 @@ class IndexEntries:
+                 lckey = lckey[1:]
+             if lckey[0:1].isalpha() or lckey.startswith('_'):
+                 lckey = chr(127) + lckey
++            else:
++                # put all symbols at the front, even those following the
++                # letters in the Unicode table (ex. '£' and '←'), otherwise
++                # they would be split into several groups by the grouping
++                # below
++                lckey = chr(1) + lckey
+             # ensure a determinstic order *within* letters by also sorting on
+             # the entry itself
+             return (lckey, entry[0])
+@@ -152,6 +158,8 @@ class IndexEntries:
+                 key = key[1:]
+             if key[0:1].isalpha() or key.startswith('_'):
+                 key = chr(127) + key
++            else:
++                key = chr(1) + key
+             return key
+ 
+         # group the entries by letter
+diff --git a/tests/test_environment_indexentries.py b/tests/test_environment_indexentries.py
+index 7f6003d54..d691804b5 100644
+--- a/tests/test_environment_indexentries.py
++++ b/tests/test_environment_indexentries.py
+@@ -41,6 +41,23 @@ def test_create_single_index(app):
+     assert index[5] == ('ת', [('‏תירבע‎', [[('', '#index-7')], [], None])])
+ 
+ 
++@pytest.mark.sphinx('dummy', freshenv=True)
++def test_create_single_index_with_symbols(app):
++    # all symbols should be gathered into one 'Symbols' section, even if their
++    # code points are greater than the ones of the letters
++    text = (".. index:: @\n"
++            ".. index:: £\n"
++            ".. index:: ←\n"
++            ".. index:: docutils\n")
++    restructuredtext.parse(app, text)
++    index = IndexEntries(app.env).create_index(app.builder)
++    assert len(index) == 2
++    assert index[0] == ('Symbols', [('@', [[('', '#index-0')], [], None]),
++                                    ('£', [[('', '#index-1')], [], None]),
++                                    ('←', [[('', '#index-2')], [], None])])
++    assert index[1] == ('D', [('docutils', [[('', '#index-3')], [], None])])
++
++
+ @pytest.mark.sphinx('dummy', freshenv=True)
+ def test_create_pair_index(app):
+     text = (".. index:: pair: docutils; reStructuredText\n"

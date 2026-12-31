@@ -1,0 +1,75 @@
+diff --git a/sympy/utilities/lambdify.py b/sympy/utilities/lambdify.py
+index f71bea25f..c010c0eb5 100644
+--- a/sympy/utilities/lambdify.py
++++ b/sympy/utilities/lambdify.py
+@@ -532,7 +532,7 @@ def lambdastr(args, expr, printer=None, dummify=False):
+     """
+     # Transforming everything to strings.
+     from sympy.matrices import DeferredVector
+-    from sympy import Dummy, sympify, Symbol, Function, flatten
++    from sympy import Dummy, sympify, Symbol, Function, flatten, MatrixSymbol
+ 
+     if printer is not None:
+         if inspect.isfunction(printer):
+@@ -556,7 +556,7 @@ def sub_args(args, dummies_dict):
+             return ",".join(str(a) for a in dummies)
+         else:
+             #Sub in dummy variables for functions or symbols
+-            if isinstance(args, (Function, Symbol)):
++            if isinstance(args, (Function, Symbol, MatrixSymbol)):
+                 dummies = Dummy()
+                 dummies_dict.update({args : dummies})
+                 return str(dummies)
+@@ -707,7 +707,7 @@ def _preprocess(self, args, expr):
+ 
+         Returns string form of args, and updated expr.
+         """
+-        from sympy import Dummy, Symbol, Function, flatten
++        from sympy import Dummy, Symbol, Function, flatten, MatrixSymbol
+         from sympy.matrices import DeferredVector
+ 
+         dummify = self._dummify
+@@ -725,7 +725,7 @@ def _preprocess(self, args, expr):
+                 argstrs.append(nested_argstrs)
+             elif isinstance(arg, DeferredVector):
+                 argstrs.append(str(arg))
+-            elif isinstance(arg, Symbol):
++            elif isinstance(arg, (Symbol, MatrixSymbol)):
+                 argrep = self._argrepr(arg)
+ 
+                 if dummify or not self._is_safe_ident(argrep):
+diff --git a/sympy/utilities/tests/test_lambdify.py b/sympy/utilities/tests/test_lambdify.py
+index 149a7e313..83bd9d04d 100644
+--- a/sympy/utilities/tests/test_lambdify.py
++++ b/sympy/utilities/tests/test_lambdify.py
+@@ -9,7 +9,7 @@
+     symbols, lambdify, sqrt, sin, cos, tan, pi, acos, acosh, Rational,
+     Float, Matrix, Lambda, Piecewise, exp, Integral, oo, I, Abs, Function,
+     true, false, And, Or, Not, ITE, Min, Max, floor, diff, IndexedBase, Sum,
+-    DotProduct, Eq, Dummy, sinc)
++    DotProduct, Eq, Dummy, sinc, MatrixSymbol)
+ from sympy.printing.lambdarepr import LambdaPrinter
+ from sympy.utilities.lambdify import implemented_function
+ from sympy.utilities.pytest import skip
+@@ -857,6 +857,21 @@ def test_lambdify_mixed_symbol_dummy_args():
+     f = lambdify([d, dsym], d - dsym)
+     assert f(4, 1) == 3
+ 
++def test_lambdify_matrix_symbol_arg():
++    # Arguments which are not valid Python identifiers are replaced by dummy
++    # symbols; this has to work for MatrixSymbols as well
++    curlyv = MatrixSymbol('{v}', 2, 1)
++    f = lambdify(curlyv, curlyv)
++    assert f(Matrix([1, 2])) == Matrix([1, 2])
++    f = lambdify(curlyv, curlyv, dummify=True)
++    assert f(Matrix([1, 2])) == Matrix([1, 2])
++
++    # dummify=True replaces MatrixSymbols with valid names as well
++    v = MatrixSymbol('v', 2, 1)
++    f = lambdify(v, 2*v, dummify=True)
++    assert '_Dummy' in inspect.getsource(f)
++    assert f(Matrix([1, 2])) == Matrix([2, 4])
++
+ def test_numpy_array_arg():
+     # Test for issue 14655 (numpy part)
+     if not numpy:

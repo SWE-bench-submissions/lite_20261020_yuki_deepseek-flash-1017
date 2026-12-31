@@ -1,0 +1,89 @@
+diff --git a/lib/mpl_toolkits/mplot3d/art3d.py b/lib/mpl_toolkits/mplot3d/art3d.py
+index 8fe6e7a9c1..b5a9193866 100644
+--- a/lib/mpl_toolkits/mplot3d/art3d.py
++++ b/lib/mpl_toolkits/mplot3d/art3d.py
+@@ -765,6 +765,12 @@ class Poly3DCollection(PolyCollection):
+         self._facecolor3d = PolyCollection.get_facecolor(self)
+         self._edgecolor3d = PolyCollection.get_edgecolor(self)
+         self._alpha3d = PolyCollection.get_alpha(self)
++        # The 2D colors are the depth-sorted versions of the 3D colors (see
++        # `do_3d_projection`).  Before the collection has been projected they
++        # are identical, so that the colors are also available (e.g. through
++        # `get_facecolor`) without a draw taking place.
++        self._facecolors2d = self._facecolor3d
++        self._edgecolors2d = self._edgecolor3d
+         self.stale = True
+ 
+     def set_sort_zpos(self, val):
+@@ -811,8 +817,9 @@ class Poly3DCollection(PolyCollection):
+                  in enumerate(zip(xyzlist, cface, cedge))),
+                 key=lambda x: x[0], reverse=True)
+ 
+-            _, segments_2d, self._facecolors2d, self._edgecolors2d, idxs = \
+-                zip(*z_segments_2d)
++            _, segments_2d, facecolors, edgecolors, idxs = zip(*z_segments_2d)
++            self._facecolors2d = np.array(facecolors)
++            self._edgecolors2d = np.array(edgecolors)
+         else:
+             segments_2d = []
+             self._facecolors2d = np.empty((0, 4))
+@@ -845,11 +852,13 @@ class Poly3DCollection(PolyCollection):
+         # docstring inherited
+         super().set_facecolor(colors)
+         self._facecolor3d = PolyCollection.get_facecolor(self)
++        self._facecolors2d = self._facecolor3d
+ 
+     def set_edgecolor(self, colors):
+         # docstring inherited
+         super().set_edgecolor(colors)
+         self._edgecolor3d = PolyCollection.get_edgecolor(self)
++        self._edgecolors2d = self._edgecolor3d
+ 
+     def set_alpha(self, alpha):
+         # docstring inherited
+@@ -867,9 +876,11 @@ class Poly3DCollection(PolyCollection):
+         self.stale = True
+ 
+     def get_facecolor(self):
++        # docstring inherited
+         return self._facecolors2d
+ 
+     def get_edgecolor(self):
++        # docstring inherited
+         return self._edgecolors2d
+ 
+ 
+diff --git a/lib/mpl_toolkits/tests/test_mplot3d.py b/lib/mpl_toolkits/tests/test_mplot3d.py
+index ea5a000f0d..6bc6ce5da6 100644
+--- a/lib/mpl_toolkits/tests/test_mplot3d.py
++++ b/lib/mpl_toolkits/tests/test_mplot3d.py
+@@ -144,6 +144,29 @@ def test_bar3d_lightsource():
+     np.testing.assert_array_equal(color, collection._facecolor3d[1::6])
+ 
+ 
++def test_Poly3DCollection_get_facecolor():
++    # Smoke test to see that get_facecolor does not raise before the
++    # collection has been drawn, see GH#23562.
++    fig = plt.figure()
++    ax = fig.add_subplot(projection='3d')
++    verts = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
++    coll = art3d.Poly3DCollection([verts], facecolors='r', edgecolors='b')
++    ax.add_collection3d(coll)
++
++    np.testing.assert_array_equal(coll.get_facecolor(), [[1, 0, 0, 1]])
++    np.testing.assert_array_equal(coll.get_edgecolor(), [[0, 0, 1, 1]])
++
++    # The colors are also available after a draw.
++    fig.canvas.draw()
++    assert coll.get_facecolor().shape == (1, 4)
++    assert coll.get_edgecolor().shape == (1, 4)
++
++    # A collection that was never projected does not raise either.
++    np.testing.assert_array_equal(
++        art3d.Poly3DCollection([verts], facecolors='r').get_facecolor(),
++        [[1, 0, 0, 1]])
++
++
+ @mpl3d_image_comparison(['contour3d.png'])
+ def test_contour3d():
+     fig = plt.figure()

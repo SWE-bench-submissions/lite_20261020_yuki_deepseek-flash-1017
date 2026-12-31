@@ -1,0 +1,110 @@
+diff --git a/CHANGES b/CHANGES
+index b17c7b202..cab669b58 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -54,6 +54,8 @@ Bugs fixed
+   set to "description"
+ * #8419: html search: Do not load ``language_data.js`` in non-search pages
+ * #8454: graphviz: The layout option for graph and digraph directives don't work
++* #8474: numfig: :rst:role:`numref` emits a warning for an enumerable node having no
++  caption (ex. a table without caption) even though it is not numbered
+ * #8437: Makefile: ``make clean`` with empty BUILDDIR is dangerous
+ 
+ Testing
+diff --git a/sphinx/domains/std.py b/sphinx/domains/std.py
+index 4bde57930..bf368bf25 100644
+--- a/sphinx/domains/std.py
++++ b/sphinx/domains/std.py
+@@ -846,6 +846,11 @@ class StandardDomain(Domain):
+         if figtype != 'section' and env.config.numfig is False:
+             logger.warning(__('numfig is disabled. :numref: is ignored.'), location=node)
+             return contnode
++        elif figtype != 'section' and not self.get_numfig_title(target_node):
++            # Enumerable nodes not having a caption (ex. a table without caption)
++            # are not numbered because they don't show the number at all.
++            # Do not warn for them; just keep the link text as is.
++            return contnode
+ 
+         try:
+             fignumber = self.get_fignumber(env, builder, figtype, docname, target_node)
+diff --git a/tests/roots/test-numfig-uncaptioned/child.rst b/tests/roots/test-numfig-uncaptioned/child.rst
+new file mode 100644
+index 000000000..8d68dedf5
+--- /dev/null
++++ b/tests/roots/test-numfig-uncaptioned/child.rst
+@@ -0,0 +1,12 @@
++child
++=====
++
++.. _child-uncaptioned-table:
++
++.. table::
++
++   === ===
++   a   b
++   === ===
++
++* numref to a table without caption: :numref:`child-uncaptioned-table`
+diff --git a/tests/roots/test-numfig-uncaptioned/conf.py b/tests/roots/test-numfig-uncaptioned/conf.py
+new file mode 100644
+index 000000000..b90987f72
+--- /dev/null
++++ b/tests/roots/test-numfig-uncaptioned/conf.py
+@@ -0,0 +1,2 @@
++numfig = True
++numfig_format = {'figure': 'Fig. %s', 'table': 'Table %s', 'code-block': 'List %s'}
+diff --git a/tests/roots/test-numfig-uncaptioned/index.rst b/tests/roots/test-numfig-uncaptioned/index.rst
+new file mode 100644
+index 000000000..51222ec9e
+--- /dev/null
++++ b/tests/roots/test-numfig-uncaptioned/index.rst
+@@ -0,0 +1,26 @@
++test-numfig-uncaptioned
++=======================
++
++.. toctree::
++
++   child
++
++.. _uncaptioned-table:
++
++.. table::
++
++   === ===
++   a   b
++   === ===
++
++.. _captioned-table:
++
++.. table:: captioned table
++
++   === ===
++   a   b
++   === ===
++
++* numref to a table without caption: :numref:`uncaptioned-table`
++* numref to a table with caption: :numref:`captioned-table`
++* numref to a table without caption with explicit title: :numref:`Custom %s <uncaptioned-table>`
+diff --git a/tests/test_domain_std.py b/tests/test_domain_std.py
+index 7ee1d6c07..af7245e2c 100644
+--- a/tests/test_domain_std.py
++++ b/tests/test_domain_std.py
+@@ -48,6 +48,18 @@ def test_process_doc_handle_figure_caption():
+         'testdoc', 'testid', 'caption text')
+ 
+ 
++@pytest.mark.sphinx('html', testroot='numfig-uncaptioned')
++def test_numref_to_node_without_caption(app, warning):
++    app.build()
++
++    # :numref: to an enumerable node having no caption (ex. a table without
++    # caption) must not be warned because such node is not numbered at all.
++    assert 'no number is assigned' not in warning.getvalue()
++
++    # And the uncaptioned node must not consume a number (refs: #6914)
++    assert list(app.env.toc_fignumbers['index']['table'].values()) == [(1,)]
++
++
+ def test_process_doc_handle_table_title():
+     env = mock.Mock(domaindata={})
+     env.app.registry.enumerable_nodes = {}

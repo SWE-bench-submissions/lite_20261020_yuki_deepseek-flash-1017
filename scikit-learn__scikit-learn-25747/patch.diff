@@ -1,0 +1,122 @@
+diff --git a/doc/whats_new/v1.3.rst b/doc/whats_new/v1.3.rst
+index b297155b3..7789c211d 100644
+--- a/doc/whats_new/v1.3.rst
++++ b/doc/whats_new/v1.3.rst
+@@ -271,6 +271,12 @@ Changelog
+ - |Enhancement| :func:`utils.multiclass.type_of_target` can identify pandas
+   nullable data types as classification targets. :pr:`25638` by `Thomas Fan`_.
+ 
++- |Fix| :meth:`utils._set_output._wrap_in_pandas_container` no longer raises an
++  error when the output of a transformer does not have the same number of
++  samples as its input, e.g. when the transformer aggregates the data. The
++  original index of the transformed data is kept in this case.
++  :pr:`25747` by :user:`Yuki <yuki>`.
++
+ :mod:`sklearn.semi_supervised`
+ ..............................
+ 
+diff --git a/sklearn/tests/test_pipeline.py b/sklearn/tests/test_pipeline.py
+index fa7fa2ad2..66f9cd4ec 100644
+--- a/sklearn/tests/test_pipeline.py
++++ b/sklearn/tests/test_pipeline.py
+@@ -20,6 +20,7 @@ from sklearn.utils._testing import (
+     MinimalRegressor,
+     MinimalTransformer,
+ )
++from sklearn._config import config_context
+ from sklearn.exceptions import NotFittedError
+ from sklearn.model_selection import train_test_split
+ from sklearn.utils.validation import check_is_fitted
+@@ -1620,6 +1621,37 @@ def test_feature_union_set_output():
+     assert_array_equal(X_trans.index, X_test.index)
+ 
+ 
++def test_feature_union_set_output_pandas_with_aggregation():
++    """Check that a transformer changing the number of samples works with the
++    pandas output.
++
++    Non-regression test for gh-25102.
++    """
++    pd = pytest.importorskip("pandas")
++
++    class AggregatingTransformer(TransformerMixin, BaseEstimator):
++        """Transformer which aggregates the samples."""
++
++        def fit(self, X, y=None):
++            return self
++
++        def transform(self, X):
++            return X["value"].groupby(X["date"]).sum()
++
++    index = pd.date_range(start="2020-01-01", periods=96, freq="H")
++    X = pd.DataFrame(index=index, data={"value": 10})
++    X["date"] = index.date
++
++    union = make_union(AggregatingTransformer())
++
++    with config_context(transform_output="pandas"):
++        X_trans = union.fit_transform(X)
++
++    assert isinstance(X_trans, pd.DataFrame)
++    # transformer aggregates the data to one row per date
++    assert X_trans.shape[0] == X["date"].nunique()
++
++
+ def test_feature_union_getitem():
+     """Check FeatureUnion.__getitem__ returns expected results."""
+     scalar = StandardScaler()
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..ea5c2474d 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -34,7 +34,9 @@ def _wrap_in_pandas_container(
+         `range(n_features)`.
+ 
+     index : array-like, default=None
+-        Index for data.
++        Index for data. If `data_to_wrap` is a dataframe, then the index is
++        only set if the number of rows of `data_to_wrap` matches the length of
++        `index`. Otherwise, the index of `data_to_wrap` is left unchanged.
+ 
+     Returns
+     -------
+@@ -53,9 +55,10 @@ def _wrap_in_pandas_container(
+     pd = check_pandas_support("Setting output container to 'pandas'")
+ 
+     if isinstance(data_to_wrap, pd.DataFrame):
+-        if columns is not None:
++        n_samples, n_features = data_to_wrap.shape
++        if columns is not None and len(columns) == n_features:
+             data_to_wrap.columns = columns
+-        if index is not None:
++        if index is not None and len(index) == n_samples:
+             data_to_wrap.index = index
+         return data_to_wrap
+ 
+diff --git a/sklearn/utils/tests/test_set_output.py b/sklearn/utils/tests/test_set_output.py
+index ac73ca094..532783a19 100644
+--- a/sklearn/utils/tests/test_set_output.py
++++ b/sklearn/utils/tests/test_set_output.py
+@@ -36,6 +36,22 @@ def test__wrap_in_pandas_container_dense_update_columns_and_index():
+     assert_array_equal(new_df.index, new_index)
+ 
+ 
++def test__wrap_in_pandas_container_dense_index_and_columns_length_mismatch():
++    """Check that the index and columns are left unchanged when their length
++    does not match the data.
++
++    Non-regression test for gh-25102.
++    """
++    pd = pytest.importorskip("pandas")
++    X_df = pd.DataFrame([[1, 0, 3], [0, 0, 1]], columns=["a", "b", "c"])
++    # `index` has more entries than there are rows in `X_df`
++    long_index = [10, 12, 14]
++
++    new_df = _wrap_in_pandas_container(X_df, columns=None, index=long_index)
++    assert_array_equal(new_df.index, X_df.index)
++    assert_array_equal(new_df.columns, X_df.columns)
++
++
+ def test__wrap_in_pandas_container_error_validation():
+     """Check errors in _wrap_in_pandas_container."""
+     X = np.asarray([[1, 0, 3], [0, 0, 1]])

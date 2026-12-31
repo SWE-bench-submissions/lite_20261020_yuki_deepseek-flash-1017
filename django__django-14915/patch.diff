@@ -1,0 +1,42 @@
+diff --git a/django/forms/models.py b/django/forms/models.py
+index 5dcf923c12..bc7e6959e7 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -1171,6 +1171,9 @@ class ModelChoiceIteratorValue:
+             other = other.value
+         return self.value == other
+ 
++    def __hash__(self):
++        return hash(self.value)
++
+ 
+ class ModelChoiceIterator:
+     def __init__(self, field):
+diff --git a/tests/model_forms/tests.py b/tests/model_forms/tests.py
+index 7907aa1c3d..0d0796c028 100644
+--- a/tests/model_forms/tests.py
++++ b/tests/model_forms/tests.py
+@@ -11,8 +11,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
+ from django.db import connection, models
+ from django.db.models.query import EmptyQuerySet
+ from django.forms.models import (
+-    ModelFormMetaclass, construct_instance, fields_for_model, model_to_dict,
+-    modelform_factory,
++    ModelChoiceIteratorValue, ModelFormMetaclass, construct_instance,
++    fields_for_model, model_to_dict, modelform_factory,
+ )
+ from django.template import Context, Template
+ from django.test import SimpleTestCase, TestCase, skipUnlessDBFeature
+@@ -2487,6 +2487,12 @@ class OtherModelFormTests(TestCase):
+         with self.assertRaises(ValidationError):
+             f.fields['status'].clean('z')
+ 
++    def test_modelchoiceiteratorvalue_hashable(self):
++        value = ModelChoiceIteratorValue(1, None)
++        self.assertEqual(hash(value), hash(1))
++        self.assertEqual(value, 1)
++        self.assertEqual({value: 'test'}[1], 'test')
++
+     def test_prefetch_related_queryset(self):
+         """
+         ModelChoiceField should respect a prefetch_related() on its queryset.

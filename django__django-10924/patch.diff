@@ -1,0 +1,72 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index 0c64748ccd..4d7eb11151 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -1709,7 +1709,7 @@ class FilePathField(Field):
+ 
+     def formfield(self, **kwargs):
+         return super().formfield(**{
+-            'path': self.path,
++            'path': self.path() if callable(self.path) else self.path,
+             'match': self.match,
+             'recursive': self.recursive,
+             'form_class': forms.FilePathField,
+diff --git a/docs/ref/models/fields.txt b/docs/ref/models/fields.txt
+index e352e8b007..dfade6cce8 100644
+--- a/docs/ref/models/fields.txt
++++ b/docs/ref/models/fields.txt
+@@ -867,6 +867,8 @@ directory on the filesystem. Has three special arguments, of which the first is
+ 
+     Required. The absolute filesystem path to a directory from which this
+     :class:`FilePathField` should get its choices. Example: ``"/home/images"``.
++    This can also be a callable, which is evaluated at runtime to determine the
++    path.
+ 
+ .. attribute:: FilePathField.match
+ 
+diff --git a/docs/releases/3.0.txt b/docs/releases/3.0.txt
+index b78d4bd6ab..29edc1a2ac 100644
+--- a/docs/releases/3.0.txt
++++ b/docs/releases/3.0.txt
+@@ -200,6 +200,9 @@ Models
+ 
+ * Added the :class:`~django.db.models.functions.Sign` database function.
+ 
++* :class:`~django.db.models.FilePathField` now accepts a callable for its
++  ``path`` argument.
++
+ * The new ``is_dst``  parameter of the
+   :class:`~django.db.models.functions.Trunc` database functions determines the
+   treatment of nonexistent and ambiguous datetimes.
+diff --git a/tests/field_deconstruction/tests.py b/tests/field_deconstruction/tests.py
+index 2cf1f93e22..9ed703a19b 100644
+--- a/tests/field_deconstruction/tests.py
++++ b/tests/field_deconstruction/tests.py
+@@ -185,6 +185,12 @@ class FieldDeconstructionTests(SimpleTestCase):
+         self.assertEqual(path, "django.db.models.FilePathField")
+         self.assertEqual(args, [])
+         self.assertEqual(kwargs, {"recursive": True, "allow_folders": True, "max_length": 123})
++        field_path = lambda: "/some/path"  # NOQA: E731
++        field = models.FilePathField(path=field_path)
++        name, path, args, kwargs = field.deconstruct()
++        self.assertEqual(path, "django.db.models.FilePathField")
++        self.assertEqual(args, [])
++        self.assertEqual(kwargs, {"path": field_path})
+ 
+     def test_float_field(self):
+         field = models.FloatField()
+diff --git a/tests/model_forms/tests.py b/tests/model_forms/tests.py
+index 3893eb334c..1fc3d21cbb 100644
+--- a/tests/model_forms/tests.py
++++ b/tests/model_forms/tests.py
+@@ -2125,6 +2125,10 @@ class FileAndImageFieldTests(TestCase):
+         form = FPForm()
+         self.assertEqual([name for _, name in form['path'].field.choices], ['---------', 'models.py'])
+ 
++    def test_file_path_field_callable_path(self):
++        field = models.FilePathField(path=lambda: os.path.dirname(__file__), match='models.py')
++        self.assertEqual(field.formfield().path, os.path.dirname(__file__))
++
+     @skipUnless(test_images, "Pillow not installed")
+     def test_image_field(self):
+         # ImageField and FileField are nearly identical, but they differ slightly when

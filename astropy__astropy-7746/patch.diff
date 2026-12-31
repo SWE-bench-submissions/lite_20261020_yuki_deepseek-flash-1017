@@ -1,0 +1,133 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 3070a53b2..f76806bc3 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -455,6 +455,11 @@ astropy.visualization
+ astropy.wcs
+ ^^^^^^^^^^^
+ 
++- Fixed a bug that caused the WCS transformation methods (e.g.
++  ``WCS.wcs_pix2world``, ``WCS.all_world2pix``) to raise an exception when
++  passing empty lists or arrays of coordinates. Empty input now results in
++  empty output. [#7746]
++
+ Other Changes and Additions
+ ---------------------------
+ 
+diff --git a/astropy/wcs/tests/test_wcs.py b/astropy/wcs/tests/test_wcs.py
+index 85853e10e..76bf1632b 100644
+--- a/astropy/wcs/tests/test_wcs.py
++++ b/astropy/wcs/tests/test_wcs.py
+@@ -1093,3 +1093,66 @@ def test_keyedsip():
+     assert isinstance( w.sip, wcs.Sip )
+     assert w.sip.crpix[0] == 2048
+     assert w.sip.crpix[1] == 1026
++
++
++def test_empty_input():
++    """
++    Tests that transformation functions work with empty input.
++    """
++    w = wcs.WCS(naxis=2)
++    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
++    w.wcs.crpix = [1, 1]
++    w.wcs.crval = [1, 1]
++    w.wcs.cdelt = [-0.1, 0.1]
++
++    transformations = [w.wcs_pix2world, w.wcs_world2pix,
++                       w.all_pix2world, w.all_world2pix]
++
++    for transform in transformations:
++        # One (empty) array per axis plus the origin:
++        result = transform([], [], 0)
++        assert len(result) == 2
++        for array in result:
++            assert array.shape == (0,)
++
++        # A single empty array of shape (N, naxis) plus the origin:
++        result = transform(np.empty((0, 2)), 0)
++        assert result.shape == (0, 2)
++
++        # The shape of the input arrays is preserved:
++        result = transform(np.empty((0, 3)), np.empty((0, 3)), 0)
++        assert len(result) == 2
++        for array in result:
++            assert array.shape == (0, 3)
++
++
++def test_empty_input_3d():
++    """
++    Tests that transformation functions work with empty input for WCSes
++    with more than 2 axes.
++    """
++    w = wcs.WCS(naxis=3)
++    w.wcs.ctype = ['RA---TAN', 'DEC--TAN', 'FREQ']
++    w.wcs.crpix = [1, 1, 1]
++    w.wcs.crval = [1, 1, 1.e9]
++    w.wcs.cdelt = [-0.1, 0.1, 1.]
++
++    result = w.wcs_pix2world([], [], [], 0)
++    assert len(result) == 3
++    for array in result:
++        assert array.shape == (0,)
++
++    result = w.wcs_world2pix([], [], [], 0)
++    assert len(result) == 3
++    for array in result:
++        assert array.shape == (0,)
++
++    result = w.all_pix2world([], [], [], 0)
++    assert len(result) == 3
++    for array in result:
++        assert array.shape == (0,)
++
++    result = w.all_world2pix([], [], [], 0)
++    assert len(result) == 3
++    for array in result:
++        assert array.shape == (0,)
+diff --git a/astropy/wcs/wcs.py b/astropy/wcs/wcs.py
+index d3a06f2b3..88b18aa96 100644
+--- a/astropy/wcs/wcs.py
++++ b/astropy/wcs/wcs.py
+@@ -1222,7 +1222,15 @@ reduce these to 2 dimensions using the naxis kwarg.
+ 
+             if ra_dec_order and sky == 'input':
+                 xy = self._denormalize_sky(xy)
+-            output = func(xy, origin)
++
++            if len(xy) == 0:
++                # An empty input cannot be passed on to the underlying
++                # transformation functions, so return empty output arrays of
++                # the right shape instead.
++                output = np.empty((0, self.naxis))
++            else:
++                output = func(xy, origin)
++
+             if ra_dec_order and sky == 'output':
+                 output = self._normalize_sky(output)
+                 return (output[:, 0].reshape(axes[0].shape),
+@@ -1231,13 +1239,22 @@ reduce these to 2 dimensions using the naxis kwarg.
+                     for i in range(output.shape[1])]
+ 
+         def _return_single_array(xy, origin):
+-            if xy.shape[-1] != self.naxis:
++            # Empty input is always accepted, as there is nothing to
++            # transform: in that case the shape of the input array does not
++            # matter, and an empty output array is returned.
++            if xy.size and xy.shape[-1] != self.naxis:
+                 raise ValueError(
+                     "When providing two arguments, the array must be "
+                     "of shape (N, {0})".format(self.naxis))
+             if ra_dec_order and sky == 'input':
+                 xy = self._denormalize_sky(xy)
+-            result = func(xy, origin)
++
++            if len(xy) == 0:
++                # See the comment in _return_list_of_arrays above.
++                result = np.empty((0, self.naxis))
++            else:
++                result = func(xy, origin)
++
+             if ra_dec_order and sky == 'output':
+                 result = self._normalize_sky(result)
+             return result

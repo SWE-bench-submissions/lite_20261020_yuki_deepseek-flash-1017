@@ -1,0 +1,98 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index 5ac2407ea3..395ba6e404 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -1837,12 +1837,17 @@ class QuerySet(AltersData):
+         inserted_rows = []
+         bulk_return = connection.features.can_return_rows_from_bulk_insert
+         for item in [objs[i : i + batch_size] for i in range(0, len(objs), batch_size)]:
+-            if bulk_return and on_conflict is None:
++            if bulk_return and (
++                on_conflict is None or on_conflict == OnConflict.UPDATE
++            ):
+                 inserted_rows.extend(
+                     self._insert(
+                         item,
+                         fields=fields,
+                         using=self.db,
++                        on_conflict=on_conflict,
++                        update_fields=update_fields,
++                        unique_fields=unique_fields,
+                         returning_fields=self.model._meta.db_returning_fields,
+                     )
+                 )
+diff --git a/docs/ref/models/querysets.txt b/docs/ref/models/querysets.txt
+index a754953264..a477eeca26 100644
+--- a/docs/ref/models/querysets.txt
++++ b/docs/ref/models/querysets.txt
+@@ -2411,9 +2411,8 @@ On databases that support it (all except Oracle and SQLite < 3.24), setting the
+ SQLite, in addition to ``update_fields``, a list of ``unique_fields`` that may
+ be in conflict must be provided.
+ 
+-Enabling the ``ignore_conflicts`` or ``update_conflicts`` parameter disable
+-setting the primary key on each model instance (if the database normally
+-support it).
++Setting the ``ignore_conflicts`` parameter to ``True`` disables setting the
++primary key on each model instance (if the database normally support it).
+ 
+ .. warning::
+ 
+diff --git a/docs/releases/5.0.txt b/docs/releases/5.0.txt
+index 0ad0835c29..662494feda 100644
+--- a/docs/releases/5.0.txt
++++ b/docs/releases/5.0.txt
+@@ -466,6 +466,9 @@ the field in the lookup with ``create_defaults__exact``.
+ Miscellaneous
+ -------------
+ 
++* :meth:`.QuerySet.bulk_create` now sets the primary key on objects when using
++  ``update_conflicts=True``.
++
+ * The ``instance`` argument of the undocumented
+   ``BaseModelFormSet.save_existing()`` method is renamed to ``obj``.
+ 
+diff --git a/tests/bulk_create/tests.py b/tests/bulk_create/tests.py
+index aee0cd9996..cf50e9260d 100644
+--- a/tests/bulk_create/tests.py
++++ b/tests/bulk_create/tests.py
+@@ -782,6 +782,40 @@ class BulkCreateTests(TestCase):
+     def test_update_conflicts_unique_fields(self):
+         self._test_update_conflicts(unique_fields=["number"])
+ 
++    @skipUnlessDBFeature(
++        "supports_update_conflicts",
++        "supports_update_conflicts_with_target",
++        "can_return_rows_from_bulk_insert",
++    )
++    def test_update_conflicts_unique_fields_returning_ids(self):
++        UpsertConflict.objects.bulk_create(
++            [
++                UpsertConflict(number=1, rank=1, name="John"),
++                UpsertConflict(number=2, rank=2, name="Mary"),
++            ]
++        )
++        pks = list(
++            UpsertConflict.objects.order_by("number").values_list("pk", flat=True)
++        )
++        conflicting_objects = [
++            UpsertConflict(number=1, rank=4, name="Steve"),
++            UpsertConflict(number=2, rank=2, name="Olivia"),
++            UpsertConflict(number=3, rank=3, name="Hannah"),
++        ]
++        UpsertConflict.objects.bulk_create(
++            conflicting_objects,
++            update_conflicts=True,
++            update_fields=["name", "rank"],
++            unique_fields=["number"],
++            batch_size=2,
++        )
++        self.assertEqual(conflicting_objects[0].pk, pks[0])
++        self.assertEqual(conflicting_objects[1].pk, pks[1])
++        self.assertIsNotNone(conflicting_objects[2].pk)
++        self.assertEqual(
++            UpsertConflict.objects.get(number=3).pk, conflicting_objects[2].pk
++        )
++
+     @skipUnlessDBFeature("supports_update_conflicts")
+     @skipIfDBFeature("supports_update_conflicts_with_target")
+     def test_update_conflicts_no_unique_fields(self):

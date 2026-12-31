@@ -1,0 +1,35 @@
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index a0eb97792..a6c07e054 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -1454,6 +1454,10 @@ def latexslice(x):
+     def _print_BlockMatrix(self, expr):
+         return self._print(expr.blocks)
+ 
++    def _print_Trace(self, expr):
++        mat = expr.arg
++        return r"\mathrm{Tr}\left (%s \right )" % self._print(mat)
++
+     def _print_Transpose(self, expr):
+         mat = expr.arg
+         from sympy.matrices import MatrixSymbol
+diff --git a/sympy/printing/tests/test_latex.py b/sympy/printing/tests/test_latex.py
+index 9f644f15e..6a79d3198 100644
+--- a/sympy/printing/tests/test_latex.py
++++ b/sympy/printing/tests/test_latex.py
+@@ -1412,6 +1412,15 @@ def test_Adjoint():
+     assert latex(Transpose(Adjoint(X))) == r'\left(X^\dagger\right)^T'
+ 
+ 
++def test_Trace():
++    from sympy.matrices import MatrixSymbol, Trace
++    A = MatrixSymbol('A', 3, 3)
++    B = MatrixSymbol('B', 3, 3)
++    assert latex(Trace(A)) == r'\mathrm{Tr}\left (A \right )'
++    assert latex(Trace(A**2)) == r'\mathrm{Tr}\left (A^{2} \right )'
++    assert latex(Trace(A + B)) == r'\mathrm{Tr}\left (A + B \right )'
++
++
+ def test_Hadamard():
+     from sympy.matrices import MatrixSymbol, HadamardProduct
+     X = MatrixSymbol('X', 2, 2)

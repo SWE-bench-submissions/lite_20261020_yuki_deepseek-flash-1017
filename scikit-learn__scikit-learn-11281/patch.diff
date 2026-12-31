@@ -1,0 +1,116 @@
+diff --git a/doc/whats_new/v0.20.rst b/doc/whats_new/v0.20.rst
+index 87569d864..d1d4f3bf9 100644
+--- a/doc/whats_new/v0.20.rst
++++ b/doc/whats_new/v0.20.rst
+@@ -201,6 +201,11 @@ Cluster
+   regardless of ``algorithm``.
+   :issue:`8003` by :user:`Joël Billaud <recamshak>`.
+ 
++- :class:`mixture.GaussianMixture` and
++  :class:`mixture.BayesianGaussianMixture` now provide a ``fit_predict``
++  method, for consistency with the API of the clusterers.
++  :issue:`11281`.
++
+ Datasets
+ 
+ - In :func:`datasets.make_blobs`, one can now pass a list to the `n_samples`
+diff --git a/sklearn/mixture/base.py b/sklearn/mixture/base.py
+index a9f66740f..5e0e25b79 100644
+--- a/sklearn/mixture/base.py
++++ b/sklearn/mixture/base.py
+@@ -188,6 +188,36 @@ class BaseMixture(six.with_metaclass(ABCMeta, DensityMixin, BaseEstimator)):
+         -------
+         self
+         """
++        self._fit(X)
++        return self
++
++    def fit_predict(self, X, y=None):
++        """Estimate model parameters using X and predict the labels for X.
++
++        The method fits the model n_init times and sets the parameters with
++        which the model has the largest likelihood or lower bound. Within each
++        trial, the method iterates between E-step and M-step for `max_iter`
++        times until the change of likelihood or lower bound is less than
++        `tol`, otherwise, a `ConvergenceWarning` is raised. After fitting, it
++        predicts the most probable label for the input data points.
++
++        .. versionadded:: 0.20
++
++        Parameters
++        ----------
++        X : array-like, shape (n_samples, n_features)
++            List of n_features-dimensional data points. Each row
++            corresponds to a single data point.
++
++        Returns
++        -------
++        labels : array, shape (n_samples,)
++            Component labels.
++        """
++        return self._fit(X).predict(X)
++
++    def _fit(self, X):
++        """Fit the model to the data X and return self."""
+         X = _check_X(X, self.n_components, ensure_min_samples=2)
+         self._check_initial_parameters(X)
+ 
+diff --git a/sklearn/mixture/tests/test_mixture.py b/sklearn/mixture/tests/test_mixture.py
+index a79cafe3b..99a1725dc 100644
+--- a/sklearn/mixture/tests/test_mixture.py
++++ b/sklearn/mixture/tests/test_mixture.py
+@@ -6,6 +6,8 @@ import numpy as np
+ 
+ from sklearn.mixture import GaussianMixture
+ from sklearn.mixture import BayesianGaussianMixture
++from sklearn.utils.testing import assert_almost_equal
++from sklearn.utils.testing import assert_array_almost_equal
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -21,3 +23,45 @@ def test_gaussian_mixture_n_iter(estimator):
+     estimator.set_params(max_iter=max_iter)
+     estimator.fit(X)
+     assert estimator.n_iter_ == max_iter
++
++
++@pytest.mark.parametrize(
++    "estimator",
++    [GaussianMixture(),
++     BayesianGaussianMixture()]
++)
++def test_gaussian_mixture_fit_predict(estimator):
++    # check that fit_predict is equivalent to fit then predict
++    rng = np.random.RandomState(0)
++    X = rng.rand(50, 5)
++    n_components = 2
++    estimator.set_params(n_components=n_components, random_state=0)
++
++    y_pred = estimator.fit_predict(X)
++
++    assert y_pred.shape == (X.shape[0],)
++    assert np.all(y_pred < n_components)
++    assert np.array_equal(y_pred, estimator.predict(X))
++
++
++@pytest.mark.parametrize(
++    "estimator",
++    [GaussianMixture(),
++     BayesianGaussianMixture()]
++)
++def test_gaussian_mixture_fit_predict_fit(estimator):
++    # check that fit_predict and fit are equivalent in terms of the fitted
++    # parameters
++    rng = np.random.RandomState(0)
++    X = rng.rand(50, 5)
++    n_components = 2
++    params = {'n_components': n_components, 'random_state': 0}
++
++    estimator.set_params(**params)
++    y_pred = estimator.fit_predict(X)
++
++    other = estimator.__class__(**params).fit(X)
++
++    assert np.array_equal(y_pred, other.predict(X))
++    assert_array_almost_equal(estimator.means_, other.means_)
++    assert_almost_equal(estimator.lower_bound_, other.lower_bound_)

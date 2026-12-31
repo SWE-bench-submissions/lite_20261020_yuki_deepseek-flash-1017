@@ -1,0 +1,84 @@
+diff --git a/seaborn/_oldcore.py b/seaborn/_oldcore.py
+index c9218c1..350d288 100644
+--- a/seaborn/_oldcore.py
++++ b/seaborn/_oldcore.py
+@@ -149,6 +149,13 @@ class HueMapping(SemanticMapping):
+             # Use a value that's in the original data vector
+             value = self.lookup_table[key]
+         except KeyError:
++
++            if self.norm is None:
++                # Currently we only get here in scatterplot with hue_order,
++                # because scatterplot does not consider hue a grouping variable
++                # So unused hue levels are in the data, but not the lookup table
++                return (0, 0, 0, 0)
++
+             # Use the colormap to interpolate between existing datapoints
+             # (e.g. in the context of making a continuous legend)
+             try:
+@@ -1093,13 +1100,13 @@ class VectorPlotter:
+                 parts = []
+                 grouped = self.plot_data[var].groupby(self.converters[var], sort=False)
+                 for converter, orig in grouped:
+-                    with pd.option_context('mode.use_inf_as_null', True):
+-                        orig = orig.dropna()
+-                        if var in self.var_levels:
+-                            # TODO this should happen in some centralized location
+-                            # it is similar to GH2419, but more complicated because
+-                            # supporting `order` in categorical plots is tricky
+-                            orig = orig[orig.isin(self.var_levels[var])]
++                    orig = orig.mask(orig.isin([np.inf, -np.inf]), np.nan)
++                    orig = orig.dropna()
++                    if var in self.var_levels:
++                        # TODO this should happen in some centralized location
++                        # it is similar to GH2419, but more complicated because
++                        # supporting `order` in categorical plots is tricky
++                        orig = orig[orig.isin(self.var_levels[var])]
+                     comp = pd.to_numeric(converter.convert_units(orig))
+                     if converter.get_scale() == "log":
+                         comp = np.log10(comp)
+diff --git a/seaborn/categorical.py b/seaborn/categorical.py
+index 7df91b0..84c941a 100644
+--- a/seaborn/categorical.py
++++ b/seaborn/categorical.py
+@@ -1842,8 +1842,8 @@ class _LVPlotter(_CategoricalPlotter):
+         vals = np.asarray(vals)
+         # Remove infinite values while handling a 'object' dtype
+         # that can come from pd.Float64Dtype() input
+-        with pd.option_context('mode.use_inf_as_null', True):
+-            vals = vals[~pd.isnull(vals)]
++        is_inf = pd.Series(vals).isin([np.inf, -np.inf]).to_numpy()
++        vals = vals[~(pd.isnull(vals) | is_inf)]
+         n = len(vals)
+         p = self.outlier_prop
+ 
+diff --git a/tests/test_axisgrid.py b/tests/test_axisgrid.py
+index 40d591f..c2b0291 100644
+--- a/tests/test_axisgrid.py
++++ b/tests/test_axisgrid.py
+@@ -1280,6 +1280,25 @@ class TestPairGrid:
+         for ax in g.diag_axes:
+             assert len(ax.collections) == n
+ 
++    def test_pairplot_hue_order_subset(self):
++
++        # Data with a hue level absent from hue_order should not be plotted
++        hue_order = list("ab")
++        g = ag.pairplot(self.df, hue="a", hue_order=hue_order)
++
++        for ax in g.diag_axes:
++            assert len(ax.collections) == len(hue_order)
++
++        legend_labels = [t.get_text() for t in g._legend.get_texts()]
++        assert legend_labels == hue_order
++
++        # Data with a hue level that is not in hue_order is not drawn
++        ax = g.axes[1, 0]
++        colors = ax.collections[0].get_facecolors()
++        unused = (self.df["a"] == "c").to_numpy()
++        assert not colors[unused, 3].any()
++        assert colors[~unused, 3].all()
++
+     def test_pairplot_reg(self):
+ 
+         vars = ["x", "y", "z"]

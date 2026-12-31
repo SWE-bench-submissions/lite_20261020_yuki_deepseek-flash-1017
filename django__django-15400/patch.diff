@@ -1,0 +1,47 @@
+diff --git a/django/utils/functional.py b/django/utils/functional.py
+index 9e1be0fe0f..8125845f19 100644
+--- a/django/utils/functional.py
++++ b/django/utils/functional.py
+@@ -260,10 +260,12 @@ def keep_lazy_text(func):
+ empty = object()
+ 
+ 
+-def new_method_proxy(func):
++def new_method_proxy(func, flipped=False):
+     def inner(self, *args):
+         if self._wrapped is empty:
+             self._setup()
++        if flipped:
++            return func(*args, self._wrapped)
+         return func(self._wrapped, *args)
+ 
+     return inner
+@@ -360,6 +362,8 @@ class LazyObject:
+     # care about this (especially in equality tests)
+     __class__ = property(new_method_proxy(operator.attrgetter("__class__")))
+     __eq__ = new_method_proxy(operator.eq)
++    __add__ = new_method_proxy(operator.add)
++    __radd__ = new_method_proxy(operator.add, flipped=True)
+     __lt__ = new_method_proxy(operator.lt)
+     __gt__ = new_method_proxy(operator.gt)
+     __ne__ = new_method_proxy(operator.ne)
+diff --git a/tests/utils_tests/test_lazyobject.py b/tests/utils_tests/test_lazyobject.py
+index 9ccae595f4..6b5f3a7130 100644
+--- a/tests/utils_tests/test_lazyobject.py
++++ b/tests/utils_tests/test_lazyobject.py
+@@ -132,6 +132,15 @@ class LazyObjectTestCase(TestCase):
+             self.assertIn(self.lazy_wrap(needle), haystack)
+             self.assertIn(self.lazy_wrap(needle), self.lazy_wrap(haystack))
+ 
++    def test_add(self):
++        obj1 = self.lazy_wrap(1)
++        obj2 = self.lazy_wrap(2)
++        self.assertEqual(obj1 + obj2, 3)
++        self.assertEqual(1 + obj2, 3)
++        self.assertEqual(self.lazy_wrap("foo") + self.lazy_wrap("bar"), "foobar")
++        self.assertEqual("foo" + self.lazy_wrap("bar"), "foobar")
++        self.assertEqual([1] + self.lazy_wrap([2]), [1, 2])
++
+     def test_getitem(self):
+         obj_list = self.lazy_wrap([1, 2, 3])
+         obj_dict = self.lazy_wrap({"a": 1, "b": 2, "c": 3})

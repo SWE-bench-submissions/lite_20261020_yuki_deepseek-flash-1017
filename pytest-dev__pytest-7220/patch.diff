@@ -1,0 +1,135 @@
+diff --git a/changelog/7220.bugfix.rst b/changelog/7220.bugfix.rst
+new file mode 100644
+index 000000000..c2ba0de1a
+--- /dev/null
++++ b/changelog/7220.bugfix.rst
+@@ -0,0 +1,4 @@
++Fixed the paths shown in tracebacks being relative to the current working
++directory instead of the directory where pytest was invoked, which caused
++wrong paths (like ``../test_path_error.py``) when a test or fixture changed
++the working directory.
+diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py
+index 7b17d7612..fc8dc82bb 100644
+--- a/src/_pytest/_code/code.py
++++ b/src/_pytest/_code/code.py
+@@ -575,6 +575,7 @@ class ExceptionInfo(Generic[_E]):
+         funcargs: bool = False,
+         truncate_locals: bool = True,
+         chain: bool = True,
++        cwd: Optional[py.path.local] = None,
+     ) -> Union["ReprExceptionInfo", "ExceptionChainRepr"]:
+         """
+         Return str()able representation of this exception info.
+@@ -600,6 +601,13 @@ class ExceptionInfo(Generic[_E]):
+ 
+         :param bool chain: if chained exceptions in Python 3 should be shown.
+ 
++        :param cwd:
++            The working directory used to make the paths in the traceback
++            relative.  Defaults to the current working directory; pass the
++            directory pytest was invoked from so the displayed paths stay
++            stable even when the current directory is changed (for example
++            by a fixture).
++
+         .. versionchanged:: 3.9
+ 
+             Added the ``chain`` parameter.
+@@ -622,6 +630,7 @@ class ExceptionInfo(Generic[_E]):
+             funcargs=funcargs,
+             truncate_locals=truncate_locals,
+             chain=chain,
++            cwd=cwd,
+         )
+         return fmt.repr_excinfo(self)
+ 
+@@ -656,6 +665,11 @@ class FormattedExcinfo:
+     truncate_locals = attr.ib(type=bool, default=True)
+     chain = attr.ib(type=bool, default=True)
+     astcache = attr.ib(default=attr.Factory(dict), init=False, repr=False)
++    cwd = attr.ib(type=Optional[py.path.local], default=None, repr=False)
++
++    def __attrs_post_init__(self) -> None:
++        if self.cwd is not None and not isinstance(self.cwd, py.path.local):
++            self.cwd = py.path.local(str(self.cwd))
+ 
+     def _getindent(self, source: "Source") -> int:
+         # figure out indent for given source
+@@ -791,7 +805,8 @@ class FormattedExcinfo:
+     def _makepath(self, path):
+         if not self.abspath:
+             try:
+-                np = py.path.local().bestrelpath(path)
++                cwd = self.cwd if self.cwd is not None else py.path.local()
++                np = cwd.bestrelpath(path)
+             except OSError:
+                 return path
+             if len(np) < len(str(path)):
+diff --git a/src/_pytest/nodes.py b/src/_pytest/nodes.py
+index 4a79bc861..c6d1d97f5 100644
+--- a/src/_pytest/nodes.py
++++ b/src/_pytest/nodes.py
+@@ -374,6 +374,10 @@ class Node(metaclass=NodeMeta):
+             style=style,
+             tbfilter=False,  # pruned already, or in --fulltrace mode.
+             truncate_locals=truncate_locals,
++            # Display paths relative to the directory pytest was invoked
++            # from, not relative to the current directory which might have
++            # been changed by the test (or a fixture).
++            cwd=self.config.invocation_dir,
+         )
+ 
+     def repr_failure(
+diff --git a/testing/test_regression_7220.py b/testing/test_regression_7220.py
+new file mode 100644
+index 000000000..b73a302a4
+--- /dev/null
++++ b/testing/test_regression_7220.py
+@@ -0,0 +1,48 @@
++"""Regression test for #7220: paths in tracebacks stay relative to the
++directory pytest was invoked from, even if a fixture changes the cwd."""
++import os
++
++
++def test_path_is_relative_to_invocation_dir(testdir):
++    testdir.makepyfile(
++        test_path_error="""
++        import errno
++        import os
++        import shutil
++
++        import pytest
++
++
++        @pytest.fixture
++        def private_dir():
++            out_dir = 'ddd'
++
++            try:
++                shutil.rmtree(out_dir)
++            except OSError as ex:
++                if ex.errno != errno.ENOENT:
++                    raise
++            os.mkdir(out_dir)
++
++            old_dir = os.getcwd()
++            os.chdir(out_dir)
++            yield out_dir
++            os.chdir(old_dir)
++
++
++        def test_show_wrong_path(private_dir):
++            assert False
++        """
++    )
++    for args in ([], ["--tb=short"]):
++        result = testdir.runpytest(*args)
++        assert "../test_path_error.py" not in result.stdout.str()
++        result.stdout.fnmatch_lines(["*test_path_error.py:26: *"])
++
++
++def test_makepath_uses_given_cwd(tmpdir):
++    from _pytest._code.code import FormattedExcinfo
++
++    formatter = FormattedExcinfo(abspath=False, cwd=tmpdir)
++    target = tmpdir.join("sub", "test_x.py")
++    assert formatter._makepath(target) == os.path.join("sub", "test_x.py")

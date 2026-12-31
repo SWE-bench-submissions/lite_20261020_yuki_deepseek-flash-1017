@@ -1,0 +1,39 @@
+diff --git a/seaborn/_stats/regression.py b/seaborn/_stats/regression.py
+index 7b7ddc8..dc452e1 100644
+--- a/seaborn/_stats/regression.py
++++ b/seaborn/_stats/regression.py
+@@ -21,6 +21,10 @@ class PolyFit(Stat):
+ 
+     def _fit_predict(self, data):
+ 
++        # Missing data is dropped centrally for the marks, but the stats need
++        # to handle it themselves (and there is no way for np.polyfit to do so)
++        data = data.dropna()
++
+         x = data["x"]
+         y = data["y"]
+         if x.nunique() <= self.order:
+diff --git a/tests/_stats/test_regression.py b/tests/_stats/test_regression.py
+index 7facf75..daa6539 100644
+--- a/tests/_stats/test_regression.py
++++ b/tests/_stats/test_regression.py
+@@ -50,3 +50,19 @@ class TestPolyFit:
+             grid = np.linspace(part["x"].min(), part["x"].max(), gridsize)
+             assert_array_equal(part["x"], grid)
+             assert part["y"].diff().diff().dropna().abs().gt(0).all()
++
++    def test_missing_data(self, df):
++
++        df.loc[df.index[:10], "x"] = np.nan
++        df.loc[df.index[10:20], "y"] = np.nan
++
++        groupby = GroupBy(["group"])
++        gridsize = 50
++        res = PolyFit(gridsize=gridsize)(df, groupby, "x", {})
++
++        assert not res[["x", "y"]].isna().any().any()
++
++        for group, part in res.groupby("group"):
++            orig = df[df["group"] == group].dropna()
++            grid = np.linspace(orig["x"].min(), orig["x"].max(), gridsize)
++            assert_array_equal(part["x"], grid)

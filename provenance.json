@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "dataset": "SWE-bench/SWE-bench_Lite",
+  "split": "test",
+  "dataset_revision": "b0dde1093fe417d83b7184254edf8199c1f0dff5",
+  "evaluated_yuki_revision": "313b6b9bdf07d411751db13b0a35f8f634f0035b",
+  "model_api_id": "deepseek-flash",
+  "model_version": "DeepSeek-V4.1-Flash-1017",
+  "official_evaluation_run_id": "yuki-lite-test-full-capacity-20261020",
+  "original_harness_version": "5.0.2",
+  "submission_tool_source": "https://github.com/SWE-bench/SWE-bench/tree/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e",
+  "experiments_base_revision": "40f164d5b8f1d249bf95a6df8b74b577fd8e519d",
+  "submitted_predictions": 300,
+  "recorded_work_attempts": 302,
+  "readable_trajectories": 300,
+  "native_trajectories": 302,
+  "recorded_model_requests": 8330,
+  "recorded_tool_starts": 8803,
+  "additional_export_redactions": 0,
+  "author_profile": "https://github.com/YuanYeYouTao"
+}

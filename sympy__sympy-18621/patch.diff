@@ -1,0 +1,35 @@
+diff --git a/sympy/matrices/expressions/blockmatrix.py b/sympy/matrices/expressions/blockmatrix.py
+index 11aebbc59f..b821c42845 100644
+--- a/sympy/matrices/expressions/blockmatrix.py
++++ b/sympy/matrices/expressions/blockmatrix.py
+@@ -301,7 +301,7 @@ def blocks(self):
+         data = [[mats[i] if i == j else ZeroMatrix(mats[i].rows, mats[j].cols)
+                         for j in range(len(mats))]
+                         for i in range(len(mats))]
+-        return ImmutableDenseMatrix(data)
++        return ImmutableDenseMatrix(data, evaluate=False)
+ 
+     @property
+     def shape(self):
+diff --git a/sympy/matrices/expressions/tests/test_blockmatrix.py b/sympy/matrices/expressions/tests/test_blockmatrix.py
+index 9d778737b0..b137d900ed 100644
+--- a/sympy/matrices/expressions/tests/test_blockmatrix.py
++++ b/sympy/matrices/expressions/tests/test_blockmatrix.py
+@@ -185,6 +185,17 @@ def test_BlockDiagMatrix():
+     assert (X._blockmul(M)).is_MatMul
+     assert (X._blockadd(M)).is_MatAdd
+ 
++def test_BlockDiagMatrix_one_arg():
++    # issue 18621: a single block must not be flattened into its entries
++    M = Matrix([[1, 2], [3, 4]])
++    D = BlockDiagMatrix(M)
++    assert D.blocks == ImmutableMatrix(1, 1, [M])
++    assert D.blockshape == (1, 1)
++    assert D.shape == M.shape
++    assert Matrix(D) == M
++    assert ImmutableMatrix(D) == M
++    assert D.as_explicit() == M
++
+ def test_blockcut():
+     A = MatrixSymbol('A', n, m)
+     B = blockcut(A, (n/2, n/2), (m/2, m/2))

@@ -1,0 +1,49 @@
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 1edc71235..ce1efce93 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -406,7 +406,8 @@ def convert(expr):
+                     tex += r"\left(%s\right) / %s" % (snumer, sdenom)
+                 else:
+                     tex += r"%s / %s" % (snumer, sdenom)
+-            elif len(snumer.split()) > ratio*ldenom:
++            elif ratio is not None and \
++                    len(snumer.split()) > ratio*ldenom:
+                 # handle long fractions
+                 if self._needs_mul_brackets(numer, last=True):
+                     tex += r"\frac{1}{%s}%s\left(%s\right)" \
+@@ -2093,14 +2094,19 @@ def latex(expr, **settings):
+     >>> print(latex(3*x**2/y, fold_short_frac=True))
+     3 x^{2} / y
+ 
+-    long_frac_ratio: The allowed ratio of the width of the numerator to the
+-    width of the denominator before we start breaking off long fractions.
+-    The default value is 2.
++    long_frac_ratio: int or None. The allowed ratio of the width of the
++    numerator to the width of the denominator before we start breaking off long
++    fractions. If None, long fractions are never broken off, i.e. the
++    numerator and denominator are always kept together in a single fraction,
++    which makes the output structure agree with the string and pretty
++    printers. The default value is 2.
+ 
+     >>> print(latex(Integral(r, r)/2/pi, long_frac_ratio=2))
+     \frac{\int r\, dr}{2 \pi}
+     >>> print(latex(Integral(r, r)/2/pi, long_frac_ratio=0))
+     \frac{1}{2 \pi} \int r\, dr
++    >>> print(latex(Integral(r, r)/2/pi, long_frac_ratio=None))
++    \frac{\int r\, dr}{2 \pi}
+ 
+     mul_symbol: The symbol to use for multiplication. Can be one of None,
+     "ldot", "dot", or "times".
+diff --git a/sympy/printing/tests/test_latex.py b/sympy/printing/tests/test_latex.py
+index 8a7054905..efd3e547e 100644
+--- a/sympy/printing/tests/test_latex.py
++++ b/sympy/printing/tests/test_latex.py
+@@ -76,6 +76,7 @@ def test_latex_basic():
+         r"\frac{1}{2 x} \left(x + y\right)"
+     assert latex((x + y)/x) == r"\frac{1}{x} \left(x + y\right)"
+     assert latex((x + y)/x, long_frac_ratio=3) == r"\frac{x + y}{x}"
++    assert latex((x + y)/x, long_frac_ratio=None) == r"\frac{x + y}{x}"
+ 
+     assert latex(2*Integral(x, x)/3) == r"\frac{2}{3} \int x\, dx"
+     assert latex(2*Integral(x, x)/3, fold_short_frac=True) == \

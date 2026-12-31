@@ -1,0 +1,134 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..c7a40de0f7 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -105,6 +105,12 @@ class Point(GeometryEntity):
+ 
+     is_Point = True
+ 
++    # A Point is able to handle multiplication by a number itself (see
++    # ``__mul__`` and ``__rmul__``), so it is given a higher priority than
++    # ``Expr``; otherwise ``sympify(2)*Point(1, 2)`` would be turned into a
++    # ``Mul`` by ``Expr`` instead of being evaluated by ``Point``.
++    _op_priority = 10.001
++
+     def __new__(cls, *args, **kwargs):
+         evaluate = kwargs.get('evaluate', global_evaluate[0])
+         on_morph = kwargs.get('on_morph', 'ignore')
+@@ -221,6 +227,24 @@ def __add__(self, other):
+         coords = [simplify(a + b) for a, b in zip(s, o)]
+         return Point(coords, evaluate=False)
+ 
++    # A Point has a higher ``_op_priority`` than an ``Expr``, so the
++    # reflected operations of ``Expr`` are handed to the methods below
++    # instead of being used to build a ``Mul``/``Add`` containing a Point.
++    # The implementation must therefore not hand the work back to the
++    # other operand (as ``GeometryEntity.__radd__`` does), since that
++    # would recurse forever.
++
++    def __radd__(self, other):
++        """Add ``other`` to ``self`` by incrementing ``self``'s
++        coordinates by those of ``other``.
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.__add__
++        """
++        return self.__add__(other)
++
+     def __contains__(self, item):
+         return item in self.args
+ 
+@@ -278,11 +302,57 @@ def __mul__(self, factor):
+         coords = [simplify(x*factor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rmul__(self, factor):
++        """Multiplies point's coordinates by a factor.
++
++        Notes
++        =====
++
++        >>> from sympy.geometry.point import Point
++
++        The result is the same as for ``Point.__mul__``, so that
++        multiplication is commutative:
++
++        >>> from sympy import sympify
++        >>> sympify(2)*Point(1, 2)
++        Point2D(2, 4)
++        >>> 2.0*Point(1, 2)
++        Point2D(2.0, 4.0)
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.__mul__
++        """
++        return self.__mul__(factor)
++
+     def __neg__(self):
+         """Negate the point."""
+         coords = [-x for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rdiv__(self, divisor):
++        """Dividing something else by a Point is not defined, so
++        ``NotImplemented`` is returned to let Python raise the
++        appropriate error.
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.__div__
++        """
++        return NotImplemented
++
++    def __rsub__(self, other):
++        """Subtract ``self`` from ``other``.
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.__sub__
++        """
++        return -self + other
++
+     def __sub__(self, other):
+         """Subtract two points, or subtract a factor from this point's
+         coordinates."""
+diff --git a/sympy/geometry/tests/test_point.py b/sympy/geometry/tests/test_point.py
+index 475d1d403f..3cdf8d51cb 100644
+--- a/sympy/geometry/tests/test_point.py
++++ b/sympy/geometry/tests/test_point.py
+@@ -1,4 +1,4 @@
+-from sympy import I, Rational, Symbol, pi, sqrt, S
++from sympy import I, Rational, Symbol, pi, sqrt, S, sympify
+ from sympy.geometry import Line, Point, Point2D, Point3D, Line3D, Plane
+ from sympy.geometry.entity import rotate, scale, translate
+ from sympy.matrices import Matrix
+@@ -400,3 +400,23 @@ def test_direction_cosine():
+     assert p2.direction_cosine(Point3D(0, 0, 0)) == [-sqrt(3) / 3, -sqrt(3) / 3, -sqrt(3) / 3]
+     assert p2.direction_cosine(Point3D(1, 1, 12)) == [0, 0, 1]
+     assert p2.direction_cosine(Point3D(12, 1, 12)) == [sqrt(2) / 2, 0, sqrt(2) / 2]
++
++
++def test_issue_17655():
++    # https://github.com/sympy/sympy/issues/17655
++    p1 = Point(0, 0)
++    p2 = Point(1, 1)
++    k = sympify(2.0)
++
++    assert p1 + p2*k == p1 + k*p2
++    assert p1 + k*p2 == Point(2.0, 2.0)
++    assert p1 - p2*k == p1 - k*p2
++
++    # multiplication by a number gives a Point in both directions
++    assert k*p2 == p2*k == Point(2.0, 2.0)
++    assert 2*p2 == p2*2 == Point(2, 2)
++    assert pi*p2 == p2*pi == Point(pi, pi)
++
++    p3 = Point3D(1, 2, 3)
++    assert k*p3 == p3*k == Point3D(2.0, 4.0, 6.0)
++    assert Rational(1, 2)*p3 == p3*Rational(1, 2) == Point3D(S(1)/2, 1, S(3)/2)

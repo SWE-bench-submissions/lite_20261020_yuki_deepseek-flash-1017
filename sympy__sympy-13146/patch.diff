@@ -1,0 +1,30 @@
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index 2ad720d35..00afcd796 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -1734,8 +1734,16 @@ def _aresame(a, b):
+     >>> _aresame(S(2.0), S(2))
+     False
+ 
++    Two Floats that compare equal but were created with different precision
++    are not the same object either:
++
++    >>> from sympy import Float
++    >>> _aresame(S(2.0), Float(2.0, 20))
++    False
++
+     """
+     from .function import AppliedUndef, UndefinedFunction as UndefFunc
++    from .numbers import Float
+     for i, j in zip_longest(preorder_traversal(a), preorder_traversal(b)):
+         if i != j or type(i) != type(j):
+             if ((isinstance(i, UndefFunc) and isinstance(j, UndefFunc)) or
+@@ -1744,6 +1752,8 @@ def _aresame(a, b):
+                     return False
+             else:
+                 return False
++        elif isinstance(i, Float) and i._prec != j._prec:
++            return False
+     else:
+         return True
+ 

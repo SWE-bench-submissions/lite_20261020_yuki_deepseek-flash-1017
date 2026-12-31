@@ -1,0 +1,62 @@
+diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py
+index 64cebe837..43fd85a67 100644
+--- a/sklearn/svm/base.py
++++ b/sklearn/svm/base.py
+@@ -286,12 +286,15 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
+             n_class = 1
+         n_SV = self.support_vectors_.shape[0]
+ 
+-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)
+-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,
+-                                     dual_coef_indices.size / n_class)
+-        self.dual_coef_ = sp.csr_matrix(
+-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),
+-            (n_class, n_SV))
++        if not n_SV:
++            self.dual_coef_ = sp.csr_matrix([])
++        else:
++            dual_coef_indices = np.tile(np.arange(n_SV), n_class)
++            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,
++                                         dual_coef_indices.size / n_class)
++            self.dual_coef_ = sp.csr_matrix(
++                (dual_coef_data, dual_coef_indices, dual_coef_indptr),
++                (n_class, n_SV))
+ 
+     def predict(self, X):
+         """Perform regression on samples in X.
+diff --git a/sklearn/svm/tests/test_svm.py b/sklearn/svm/tests/test_svm.py
+index 6ba141811..e6fff619c 100644
+--- a/sklearn/svm/tests/test_svm.py
++++ b/sklearn/svm/tests/test_svm.py
+@@ -1207,3 +1207,31 @@ def test_n_support_oneclass_svr():
+     assert reg.n_support_ == reg.support_vectors_.shape[0]
+     assert reg.n_support_.size == 1
+     assert reg.n_support_ == 4
++
++
++def test_n_support_zero_weights():
++    # This is a non-regression test for issue #14894
++    # A regression error was observed in fit for datasets with dense/sparse
++    # samples and 0 weights.
++    X = np.array([[0, 1, 0, 0],
++                  [0, 0, 0, 1],
++                  [0, 0, 1, 0],
++                  [0, 0, 0, 1]])
++    y = np.array([0.04, 0.04, 0.10, 0.16])
++    model = svm.SVR(C=316.227766017, cache_size=200, coef0=0.0, degree=3,
++                    epsilon=0.1, gamma=1.0, kernel='linear', max_iter=15000,
++                    shrinking=True, tol=0.001)
++
++    # dense x_train has no error
++    model.fit(X, y)
++    dense_dual_coef = model.dual_coef_
++
++    # sparse x_train has no error either, and gives the same result
++    model.fit(sparse.csr_matrix(X), y)
++    sparse_dual_coef = model.dual_coef_
++    assert sparse_dual_coef.shape == dense_dual_coef.shape
++    assert_array_almost_equal(sparse_dual_coef.toarray(),
++                              dense_dual_coef)
++    assert model.support_vectors_.shape[0] == 0
++    assert_array_almost_equal(model.predict(sparse.csr_matrix(X)),
++                              model.predict(X))

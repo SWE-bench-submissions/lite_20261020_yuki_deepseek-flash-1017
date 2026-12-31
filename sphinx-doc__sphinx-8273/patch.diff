@@ -1,0 +1,138 @@
+diff --git a/CHANGES b/CHANGES
+index df70ab46e..e65af8294 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -7,6 +7,10 @@ Dependencies
+ Incompatible changes
+ --------------------
+ 
++* #8273: man: The manual pages are now written to section directories such as
++  ``man1/`` and ``man3/`` instead of directly into the output directory.  This
++  makes the output usable with the :envvar:`MANPATH` environment variable.
++
+ Deprecated
+ ----------
+ 
+diff --git a/doc/usage/configuration.rst b/doc/usage/configuration.rst
+index 3fc3a5306..29aafb69b 100644
+--- a/doc/usage/configuration.rst
++++ b/doc/usage/configuration.rst
+@@ -2234,11 +2234,16 @@ These options influence manual page output.
+      section in the manual page.
+ 
+    *section*
+-     The manual page section.  Used for the output file name as well as in the
+-     manual page header.
++     The manual page section.  Used for the output directory name (see below),
++     the output file name as well as in the manual page header.
+ 
+    .. versionadded:: 1.0
+ 
++   .. versionchanged:: 3.3
++      The manual page is written to the directory :file:`man<section>`, e.g.
++      :file:`man1` for section 1, so that :envvar:`MANPATH` can be used to
++      find the generated pages.
++
+ .. confval:: man_show_urls
+ 
+    If true, add URL addresses after links.  Default is ``False``.
+diff --git a/sphinx/builders/manpage.py b/sphinx/builders/manpage.py
+index 4166dece9..aaf9d7497 100644
+--- a/sphinx/builders/manpage.py
++++ b/sphinx/builders/manpage.py
+@@ -24,7 +24,7 @@ from sphinx.util import logging
+ from sphinx.util import progress_message
+ from sphinx.util.console import darkgreen  # type: ignore
+ from sphinx.util.nodes import inline_all_toctrees
+-from sphinx.util.osutil import make_filename_from_project
++from sphinx.util.osutil import ensuredir, make_filename_from_project
+ from sphinx.writers.manpage import ManualPageWriter, ManualPageTranslator
+ 
+ 
+@@ -83,7 +83,7 @@ class ManualPageBuilder(Builder):
+             targetname = '%s.%s' % (name, section)
+             logger.info(darkgreen(targetname) + ' { ', nonl=True)
+             destination = FileOutput(
+-                destination_path=path.join(self.outdir, targetname),
++                destination_path=path.join(self.outdir, 'man' + str(section), targetname),
+                 encoding='utf-8')
+ 
+             tree = self.env.get_doctree(docname)
+@@ -97,6 +97,7 @@ class ManualPageBuilder(Builder):
+             for pendingnode in largetree.traverse(addnodes.pending_xref):
+                 pendingnode.replace_self(pendingnode.children)
+ 
++            ensuredir(path.dirname(destination.destination_path))
+             docwriter.write(largetree, destination)
+ 
+     def finish(self) -> None:
+diff --git a/tests/test_build_manpage.py b/tests/test_build_manpage.py
+index c3c41a2ae..0189c6046 100644
+--- a/tests/test_build_manpage.py
++++ b/tests/test_build_manpage.py
+@@ -17,9 +17,9 @@ from sphinx.config import Config
+ @pytest.mark.sphinx('man')
+ def test_all(app, status, warning):
+     app.builder.build_all()
+-    assert (app.outdir / 'sphinxtests.1').exists()
++    assert (app.outdir / 'man1' / 'sphinxtests.1').exists()
+ 
+-    content = (app.outdir / 'sphinxtests.1').read_text()
++    content = (app.outdir / 'man1' / 'sphinxtests.1').read_text()
+     assert r'\fBprint \fP\fIi\fP\fB\en\fP' in content
+     assert r'\fBmanpage\en\fP' in content
+ 
+@@ -33,7 +33,7 @@ def test_all(app, status, warning):
+ @pytest.mark.sphinx('man', testroot='directive-code')
+ def test_captioned_code_block(app, status, warning):
+     app.builder.build_all()
+-    content = (app.outdir / 'python.1').read_text()
++    content = (app.outdir / 'man1' / 'python.1').read_text()
+ 
+     assert ('.sp\n'
+             'caption \\fItest\\fP rb\n'
+@@ -51,6 +51,17 @@ def test_captioned_code_block(app, status, warning):
+             '.UNINDENT\n' in content)
+ 
+ 
++@pytest.mark.sphinx('man', testroot='root',
++                    confoverrides={'man_pages': [('index', 'sphinx', 'Sphinx', 'Georg', 1),
++                                                 ('index', 'sphinx-doc', 'Sphinx Documentation',
++                                                  'Georg', 3)]})
++def test_man_pages_with_multiple_sections(app, status, warning):
++    app.builder.build_all()
++
++    assert (app.outdir / 'man1' / 'sphinx.1').exists()
++    assert (app.outdir / 'man3' / 'sphinx-doc.3').exists()
++
++
+ def test_default_man_pages():
+     config = Config({'project': 'STASI™ Documentation',
+                      'author': "Wolfgang Schäuble & G'Beckstein",
+@@ -64,5 +75,5 @@ def test_default_man_pages():
+ @pytest.mark.sphinx('man', testroot='markup-rubric')
+ def test_rubric(app, status, warning):
+     app.build()
+-    content = (app.outdir / 'python.1').read_text()
++    content = (app.outdir / 'man1' / 'python.1').read_text()
+     assert 'This is a rubric\n' in content
+diff --git a/tests/test_smartquotes.py b/tests/test_smartquotes.py
+index 6276e6a74..f3a889468 100644
+--- a/tests/test_smartquotes.py
++++ b/tests/test_smartquotes.py
+@@ -33,7 +33,7 @@ def test_text_builder(app, status, warning):
+ def test_man_builder(app, status, warning):
+     app.build()
+ 
+-    content = (app.outdir / 'python.1').read_text()
++    content = (app.outdir / 'man1' / 'python.1').read_text()
+     assert '\\-\\- "Sphinx" is a tool that makes it easy ...' in content
+ 
+ 
+@@ -88,5 +88,5 @@ def test_smartquotes_excludes_language(app, status, warning):
+ def test_smartquotes_excludes_builders(app, status, warning):
+     app.build()
+ 
+-    content = (app.outdir / 'python.1').read_text()
++    content = (app.outdir / 'man1' / 'python.1').read_text()
+     assert '– “Sphinx” is a tool that makes it easy …' in content

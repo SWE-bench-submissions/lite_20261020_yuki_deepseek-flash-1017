@@ -1,0 +1,42 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f33bcbdccf..3780ed4872 100644
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -133,6 +133,7 @@ class Command(BaseCommand):
+                 known_models.append(table2model(table_name))
+                 used_column_names = []  # Holds column names used in the table so far
+                 column_to_field_name = {}  # Maps column names to names of model fields
++                used_relations = set()  # Holds relations used in the table so far
+                 for row in table_description:
+                     comment_notes = (
+                         []
+@@ -186,6 +187,15 @@ class Command(BaseCommand):
+                             field_type = "%s(%s" % (rel_type, rel_to)
+                         else:
+                             field_type = "%s('%s'" % (rel_type, rel_to)
++                        # Add a related_name if this is not the first relation
++                        # to the same model, to avoid clashes between the
++                        # reverse accessors of the generated fields.
++                        if rel_to in used_relations:
++                            extra_params["related_name"] = "%s_%s" % (
++                                table_name,
++                                att_name,
++                            )
++                        used_relations.add(rel_to)
+                     else:
+                         # Calling `get_field_type` to get the field type string and any
+                         # additional parameters and notes.
+diff --git a/docs/releases/4.2.txt b/docs/releases/4.2.txt
+index 34f8362be9..0bbefbbede 100644
+--- a/docs/releases/4.2.txt
++++ b/docs/releases/4.2.txt
+@@ -166,6 +166,9 @@ Management Commands
+ * The new :option:`makemigrations --update` option merges model changes into
+   the latest migration and optimizes the resulting operations.
+ 
++* The :djadmin:`inspectdb` command now generates ``related_name`` for
++  relations to the same model.
++
+ Migrations
+ ~~~~~~~~~~
+ 

@@ -1,0 +1,84 @@
+diff --git a/django/db/models/fields/__init__.py b/django/db/models/fields/__init__.py
+index ee45bb941e..8ebcb494c1 100644
+--- a/django/db/models/fields/__init__.py
++++ b/django/db/models/fields/__init__.py
+@@ -763,8 +763,13 @@ class Field(RegisterLookupMixin):
+             if not getattr(cls, self.attname, None):
+                 setattr(cls, self.attname, self.descriptor_class(self))
+         if self.choices is not None:
+-            setattr(cls, 'get_%s_display' % self.name,
+-                    partialmethod(cls._get_FIELD_display, field=self))
++            # Don't override a get_FOO_display() method defined explicitly on
++            # this class, but don't check methods derived from inheritance, to
++            # allow overriding inherited choices. For more complex inheritance
++            # structures users should override contribute_to_class().
++            if 'get_%s_display' % self.name not in cls.__dict__:
++                setattr(cls, 'get_%s_display' % self.name,
++                        partialmethod(cls._get_FIELD_display, field=self))
+ 
+     def get_filter_kwargs_for_object(self, obj):
+         """
+diff --git a/tests/model_fields/tests.py b/tests/model_fields/tests.py
+index 0d6e930b06..e2f624ed6c 100644
+--- a/tests/model_fields/tests.py
++++ b/tests/model_fields/tests.py
+@@ -4,6 +4,7 @@ from django import forms
+ from django.core.exceptions import ValidationError
+ from django.db import models
+ from django.test import SimpleTestCase, TestCase
++from django.test.utils import isolate_apps
+ from django.utils.functional import lazy
+ 
+ from .models import (
+@@ -168,6 +169,51 @@ class GetFieldDisplayTests(SimpleTestCase):
+         self.assertIsInstance(val, str)
+         self.assertEqual(val, 'translated')
+ 
++    @isolate_apps('model_fields')
++    def test_overridden_get_FIELD_display(self):
++        class FooBar(models.Model):
++            foo_bar = models.CharField(
++                choices=[(1, 'foo'), (2, 'bar')], max_length=10,
++            )
++
++            def get_foo_bar_display(self):
++                return 'something'
++
++            class Meta:
++                app_label = 'model_fields'
++
++        self.assertEqual(FooBar().get_foo_bar_display(), 'something')
++
++    @isolate_apps('model_fields')
++    def test_default_get_FIELD_display(self):
++        class FooBar(models.Model):
++            foo_bar = models.CharField(
++                choices=[(1, 'foo'), (2, 'bar')], max_length=10,
++            )
++
++            class Meta:
++                app_label = 'model_fields'
++
++        self.assertEqual(FooBar(foo_bar=1).get_foo_bar_display(), 'foo')
++
++    @isolate_apps('model_fields')
++    def test_get_FIELD_display_from_abstract_base(self):
++        class AbstractFoo(models.Model):
++            foo_bar = models.CharField(
++                choices=[(1, 'foo'), (2, 'bar')], max_length=10,
++            )
++
++            class Meta:
++                abstract = True
++                app_label = 'model_fields'
++
++        class FooBar(AbstractFoo):
++            class Meta:
++                app_label = 'model_fields'
++
++        # The display method generated for the inherited field is used.
++        self.assertEqual(FooBar(foo_bar=2).get_foo_bar_display(), 'bar')
++
+     def test_iterator_choices(self):
+         """
+         get_choices() works with Iterators.

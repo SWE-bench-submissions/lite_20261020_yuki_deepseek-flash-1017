@@ -1,0 +1,68 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 171a3e7b0..dbf25cc26 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -12,11 +12,12 @@
+ 
+ import importlib
+ import re
++import typing
+ import warnings
+ from inspect import Parameter, Signature
+ from types import ModuleType
+ from typing import (Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple, Type,
+-                    TypeVar, Union, get_type_hints)
++                    TypeVar, Union)
+ 
+ from docutils.statemachine import StringList
+ 
+@@ -135,6 +136,29 @@ def member_order_option(arg: Any) -> Optional[str]:
+ SUPPRESS = object()
+ 
+ 
++def get_type_hints(obj: Any, globalns: Dict = None, localns: Dict = None) -> Dict:
++    """Return the type hints of *obj* with applying type aliases.
++
++    This is a wrapper of ``typing.get_type_hints()``.  Type aliases are
++    resolved by passing them as *localns*.  However, ``typing.get_type_hints()``
++    fails to evaluate a forward reference if the aliased type is a fully
++    qualified name that is not importable in the namespace of the object
++    (ex. ``String`` -> ``example.MyString``).  In that case, the raw
++    annotations are returned after substituting the type aliases manually.
++    """
++    try:
++        return typing.get_type_hints(obj, globalns, localns)
++    except NameError:
++        # Failed to evaluate ForwardRef (maybe TYPE_CHECKING or a type alias)
++        annotations = safe_getattr(obj, '__annotations__', {})
++        if localns:
++            return {name: localns.get(annotation, annotation)
++                    if isinstance(annotation, str) else annotation
++                    for name, annotation in annotations.items()}
++        else:
++            return annotations
++
++
+ def annotation_option(arg: Any) -> Any:
+     if arg is None:
+         # suppress showing the representation of the object
+@@ -1702,7 +1726,8 @@ class DataDocumenter(ModuleLevelDocumenter):
+         if not self.options.annotation:
+             # obtain annotation for this data
+             try:
+-                annotations = get_type_hints(self.parent)
++                annotations = get_type_hints(self.parent, None,
++                                             self.config.autodoc_type_aliases)
+             except NameError:
+                 # Failed to evaluate ForwardRef (maybe TYPE_CHECKING)
+                 annotations = safe_getattr(self.parent, '__annotations__', {})
+@@ -2093,7 +2118,8 @@ class AttributeDocumenter(DocstringStripSignatureMixin, ClassLevelDocumenter):
+         if not self.options.annotation:
+             # obtain type annotation for this attribute
+             try:
+-                annotations = get_type_hints(self.parent)
++                annotations = get_type_hints(self.parent, None,
++                                             self.config.autodoc_type_aliases)
+             except NameError:
+                 # Failed to evaluate ForwardRef (maybe TYPE_CHECKING)
+                 annotations = safe_getattr(self.parent, '__annotations__', {})

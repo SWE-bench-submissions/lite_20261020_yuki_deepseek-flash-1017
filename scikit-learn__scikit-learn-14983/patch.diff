@@ -1,0 +1,163 @@
+diff --git a/doc/modules/cross_validation.rst b/doc/modules/cross_validation.rst
+index e42d7f851..cfaf084da 100644
+--- a/doc/modules/cross_validation.rst
++++ b/doc/modules/cross_validation.rst
+@@ -771,7 +771,7 @@ Example of 3-split time series cross-validation on a dataset with 6 samples::
+   >>> y = np.array([1, 2, 3, 4, 5, 6])
+   >>> tscv = TimeSeriesSplit(n_splits=3)
+   >>> print(tscv)
+-  TimeSeriesSplit(max_train_size=None, n_splits=3)
++  TimeSeriesSplit(n_splits=3, max_train_size=None)
+   >>> for train, test in tscv.split(X):
+   ...     print("%s %s" % (train, test))
+   [0 1 2] [3]
+diff --git a/doc/whats_new/v0.22.rst b/doc/whats_new/v0.22.rst
+index 018a3c683..fc9e74ae6 100644
+--- a/doc/whats_new/v0.22.rst
++++ b/doc/whats_new/v0.22.rst
+@@ -384,6 +384,12 @@ Changelog
+   where one test set could be `n_classes` larger than another. Test sets should
+   now be near-equally sized. :pr:`14704` by `Joel Nothman`_.
+ 
++- |Fix| :class:`model_selection.RepeatedKFold` and
++  :class:`model_selection.RepeatedStratifiedKFold` now have a proper
++  ``__repr__``. The parameters of the cross-validators are also displayed in
++  the order in which they are declared in the constructor.
++  :issue:`14983`.
++
+ :mod:`sklearn.multioutput`
+ ..........................
+ 
+diff --git a/sklearn/base.py b/sklearn/base.py
+index ca957898c..91fc9ef59 100644
+--- a/sklearn/base.py
++++ b/sklearn/base.py
+@@ -101,7 +101,7 @@ def _pprint(params, offset=0, printer=repr):
+     params_list = list()
+     this_line_length = offset
+     line_sep = ',\n' + (1 + offset // 2) * ' '
+-    for i, (k, v) in enumerate(sorted(params.items())):
++    for i, (k, v) in enumerate(params.items()):
+         if type(v) is float:
+             # use str for representing floating point numbers
+             # this way we get consistent representation across
+diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py
+index c49a3ce6a..b20354ec6 100644
+--- a/sklearn/model_selection/_split.py
++++ b/sklearn/model_selection/_split.py
+@@ -386,7 +386,7 @@ class KFold(_BaseKFold):
+     >>> kf.get_n_splits(X)
+     2
+     >>> print(kf)
+-    KFold(n_splits=2, random_state=None, shuffle=False)
++    KFold(n_splits=2, shuffle=False, random_state=None)
+     >>> for train_index, test_index in kf.split(X):
+     ...    print("TRAIN:", train_index, "TEST:", test_index)
+     ...    X_train, X_test = X[train_index], X[test_index]
+@@ -591,7 +591,7 @@ class StratifiedKFold(_BaseKFold):
+     >>> skf.get_n_splits(X, y)
+     2
+     >>> print(skf)
+-    StratifiedKFold(n_splits=2, random_state=None, shuffle=False)
++    StratifiedKFold(n_splits=2, shuffle=False, random_state=None)
+     >>> for train_index, test_index in skf.split(X, y):
+     ...    print("TRAIN:", train_index, "TEST:", test_index)
+     ...    X_train, X_test = X[train_index], X[test_index]
+@@ -756,7 +756,7 @@ class TimeSeriesSplit(_BaseKFold):
+     >>> y = np.array([1, 2, 3, 4, 5, 6])
+     >>> tscv = TimeSeriesSplit()
+     >>> print(tscv)
+-    TimeSeriesSplit(max_train_size=None, n_splits=5)
++    TimeSeriesSplit(n_splits=5, max_train_size=None)
+     >>> for train_index, test_index in tscv.split(X):
+     ...    print("TRAIN:", train_index, "TEST:", test_index)
+     ...    X_train, X_test = X[train_index], X[test_index]
+@@ -1102,6 +1102,11 @@ class _RepeatedSplits(metaclass=ABCMeta):
+         self.n_repeats = n_repeats
+         self.random_state = random_state
+         self.cvargs = cvargs
++        # The parameters of the wrapped cross-validator are also exposed as
++        # attributes so that __repr__ can display them, just as if they were
++        # parameters of the repeated cross-validator itself.
++        for key, value in cvargs.items():
++            setattr(self, key, value)
+ 
+     def split(self, X, y=None, groups=None):
+         """Generates indices to split data into training and test set.
+@@ -1163,6 +1168,9 @@ class _RepeatedSplits(metaclass=ABCMeta):
+                      **self.cvargs)
+         return cv.get_n_splits(X, y, groups) * self.n_repeats
+ 
++    def __repr__(self):
++        return _build_repr(self)
++
+ 
+ class RepeatedKFold(_RepeatedSplits):
+     """Repeated K-Fold cross validator.
+@@ -1389,7 +1397,7 @@ class ShuffleSplit(BaseShuffleSplit):
+     >>> rs.get_n_splits(X)
+     5
+     >>> print(rs)
+-    ShuffleSplit(n_splits=5, random_state=0, test_size=0.25, train_size=None)
++    ShuffleSplit(n_splits=5, test_size=0.25, train_size=None, random_state=0)
+     >>> for train_index, test_index in rs.split(X):
+     ...    print("TRAIN:", train_index, "TEST:", test_index)
+     TRAIN: [1 3 0 4] TEST: [5 2]
+@@ -1604,7 +1612,7 @@ class StratifiedShuffleSplit(BaseShuffleSplit):
+     >>> sss.get_n_splits(X, y)
+     5
+     >>> print(sss)
+-    StratifiedShuffleSplit(n_splits=5, random_state=0, ...)
++    StratifiedShuffleSplit(n_splits=5, test_size=0.5, ...)
+     >>> for train_index, test_index in sss.split(X, y):
+     ...    print("TRAIN:", train_index, "TEST:", test_index)
+     ...    X_train, X_test = X[train_index], X[test_index]
+@@ -2145,8 +2153,8 @@ def _build_repr(self):
+     if init is object.__init__:
+         args = []
+     else:
+-        args = sorted([p.name for p in init_signature.parameters.values()
+-                       if p.name != 'self' and p.kind != p.VAR_KEYWORD])
++        args = [p.name for p in init_signature.parameters.values()
++                if p.name != 'self' and p.kind != p.VAR_KEYWORD]
+     class_name = self.__class__.__name__
+     params = dict()
+     for key in args:
+diff --git a/sklearn/model_selection/tests/test_split.py b/sklearn/model_selection/tests/test_split.py
+index a38fb435c..0a25ea53c 100644
+--- a/sklearn/model_selection/tests/test_split.py
++++ b/sklearn/model_selection/tests/test_split.py
+@@ -149,12 +149,13 @@ def test_cross_validator_with_default_params():
+ 
+     loo_repr = "LeaveOneOut()"
+     lpo_repr = "LeavePOut(p=2)"
+-    kf_repr = "KFold(n_splits=2, random_state=None, shuffle=False)"
+-    skf_repr = "StratifiedKFold(n_splits=2, random_state=None, shuffle=False)"
++    kf_repr = "KFold(n_splits=2, shuffle=False, random_state=None)"
++    skf_repr = ("StratifiedKFold(n_splits=2, shuffle=False, "
++                "random_state=None)")
+     lolo_repr = "LeaveOneGroupOut()"
+     lopo_repr = "LeavePGroupsOut(n_groups=2)"
+-    ss_repr = ("ShuffleSplit(n_splits=10, random_state=0, "
+-               "test_size=None, train_size=None)")
++    ss_repr = ("ShuffleSplit(n_splits=10, test_size=None, "
++               "train_size=None, random_state=0)")
+     ps_repr = "PredefinedSplit(test_fold=array([1, 1, 2, 2]))"
+ 
+     n_splits_expected = [n_samples, comb(n_samples, p), n_splits, n_splits,
+@@ -1525,6 +1526,15 @@ def test_build_repr():
+     assert repr(MockSplitter(5, 6)) == "MockSplitter(a=5, b=6, c=None)"
+ 
+ 
++@pytest.mark.parametrize('cv', [RepeatedKFold, RepeatedStratifiedKFold])
++def test_repeated_cv_repr(cv):
++    # non-regression test for the repr of the repeated cross-validators
++    assert repr(cv()) == (
++        "%s(n_splits=5, n_repeats=10, random_state=None)" % cv.__name__)
++    assert repr(cv(n_splits=3, n_repeats=2, random_state=0)) == (
++        "%s(n_splits=3, n_repeats=2, random_state=0)" % cv.__name__)
++
++
+ @pytest.mark.parametrize('CVSplitter', (ShuffleSplit, GroupShuffleSplit,
+                                         StratifiedShuffleSplit))
+ def test_shuffle_split_empty_trainset(CVSplitter):

@@ -1,0 +1,284 @@
+diff --git a/sympy/utilities/codegen.py b/sympy/utilities/codegen.py
+index f0befb2bd..4618da8a3 100644
+--- a/sympy/utilities/codegen.py
++++ b/sympy/utilities/codegen.py
+@@ -574,6 +574,50 @@ def __init__(self, project="project", cse=False):
+         self.project = project
+         self.cse = cse
+ 
++    def _apply_argument_sequence(self, arg_list, argument_sequence):
++        """Order ``arg_list`` as requested by ``argument_sequence``.
++
++        Arguments that show up in ``argument_sequence`` but not in
++        ``arg_list`` (because they do not occur in the expression) are added
++        as redundant input arguments.  For array arguments the dimensions are
++        taken from the supplied ``MatrixSymbol`` or ``IndexedBase``, so that
++        the generated routine keeps an array signature instead of silently
++        degrading the argument to a scalar.
++        """
++        # if the user has supplied IndexedBase instances, we'll accept that
++        new_sequence = []
++        array_args = {}
++        for arg in argument_sequence:
++            if isinstance(arg, IndexedBase):
++                new_sequence.append(arg.label)
++                array_args[arg.label] = arg
++            else:
++                new_sequence.append(arg)
++                array_args[arg] = arg
++        argument_sequence = new_sequence
++
++        missing = [x for x in arg_list if x.name not in argument_sequence]
++        if missing:
++            msg = "Argument list didn't specify: {0} "
++            msg = msg.format(", ".join([str(m.name) for m in missing]))
++            raise CodeGenArgumentListError(msg, missing)
++
++        # create redundant arguments to produce the requested sequence
++        name_arg_dict = {x.name: x for x in arg_list}
++        new_args = []
++        for symbol in argument_sequence:
++            try:
++                new_args.append(name_arg_dict[symbol])
++            except KeyError:
++                metadata = {}
++                array = array_args[symbol]
++                if (isinstance(array, (IndexedBase, MatrixSymbol))
++                        and array.shape is not None):
++                    metadata['dimensions'] = [(S.Zero, dim - 1)
++                                              for dim in array.shape]
++                new_args.append(InputArgument(symbol, **metadata))
++        return new_args
++
+     def routine(self, name, expr, argument_sequence=None, global_vars=None):
+         """Creates an Routine object that is appropriate for this language.
+ 
+@@ -717,30 +761,8 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+         arg_list.extend(output_args)
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
+-            new_sequence = []
+-            for arg in argument_sequence:
+-                if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
+-                else:
+-                    new_sequence.append(arg)
+-            argument_sequence = new_sequence
+-
+-            missing = [x for x in arg_list if x.name not in argument_sequence]
+-            if missing:
+-                msg = "Argument list didn't specify: {0} "
+-                msg = msg.format(", ".join([str(m.name) for m in missing]))
+-                raise CodeGenArgumentListError(msg, missing)
+-
+-            # create redundant arguments to produce the requested sequence
+-            name_arg_dict = {x.name: x for x in arg_list}
+-            new_args = []
+-            for symbol in argument_sequence:
+-                try:
+-                    new_args.append(name_arg_dict[symbol])
+-                except KeyError:
+-                    new_args.append(InputArgument(symbol))
+-            arg_list = new_args
++            arg_list = self._apply_argument_sequence(
++                arg_list, argument_sequence)
+ 
+         return Routine(name, arg_list, return_val, local_vars, global_vars)
+ 
+@@ -1380,30 +1402,8 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
+-            new_sequence = []
+-            for arg in argument_sequence:
+-                if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
+-                else:
+-                    new_sequence.append(arg)
+-            argument_sequence = new_sequence
+-
+-            missing = [x for x in arg_list if x.name not in argument_sequence]
+-            if missing:
+-                msg = "Argument list didn't specify: {0} "
+-                msg = msg.format(", ".join([str(m.name) for m in missing]))
+-                raise CodeGenArgumentListError(msg, missing)
+-
+-            # create redundant arguments to produce the requested sequence
+-            name_arg_dict = {x.name: x for x in arg_list}
+-            new_args = []
+-            for symbol in argument_sequence:
+-                try:
+-                    new_args.append(name_arg_dict[symbol])
+-                except KeyError:
+-                    new_args.append(InputArgument(symbol))
+-            arg_list = new_args
++            arg_list = self._apply_argument_sequence(
++                arg_list, argument_sequence)
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+ 
+@@ -1588,30 +1588,8 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
+-            new_sequence = []
+-            for arg in argument_sequence:
+-                if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
+-                else:
+-                    new_sequence.append(arg)
+-            argument_sequence = new_sequence
+-
+-            missing = [x for x in arg_list if x.name not in argument_sequence]
+-            if missing:
+-                msg = "Argument list didn't specify: {0} "
+-                msg = msg.format(", ".join([str(m.name) for m in missing]))
+-                raise CodeGenArgumentListError(msg, missing)
+-
+-            # create redundant arguments to produce the requested sequence
+-            name_arg_dict = {x.name: x for x in arg_list}
+-            new_args = []
+-            for symbol in argument_sequence:
+-                try:
+-                    new_args.append(name_arg_dict[symbol])
+-                except KeyError:
+-                    new_args.append(InputArgument(symbol))
+-            arg_list = new_args
++            arg_list = self._apply_argument_sequence(
++                arg_list, argument_sequence)
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+ 
+@@ -1819,30 +1797,8 @@ def routine(self, name, expr, argument_sequence, global_vars):
+             arg_list.append(InputArgument(symbol))
+ 
+         if argument_sequence is not None:
+-            # if the user has supplied IndexedBase instances, we'll accept that
+-            new_sequence = []
+-            for arg in argument_sequence:
+-                if isinstance(arg, IndexedBase):
+-                    new_sequence.append(arg.label)
+-                else:
+-                    new_sequence.append(arg)
+-            argument_sequence = new_sequence
+-
+-            missing = [x for x in arg_list if x.name not in argument_sequence]
+-            if missing:
+-                msg = "Argument list didn't specify: {0} "
+-                msg = msg.format(", ".join([str(m.name) for m in missing]))
+-                raise CodeGenArgumentListError(msg, missing)
+-
+-            # create redundant arguments to produce the requested sequence
+-            name_arg_dict = {x.name: x for x in arg_list}
+-            new_args = []
+-            for symbol in argument_sequence:
+-                try:
+-                    new_args.append(name_arg_dict[symbol])
+-                except KeyError:
+-                    new_args.append(InputArgument(symbol))
+-            arg_list = new_args
++            arg_list = self._apply_argument_sequence(
++                arg_list, argument_sequence)
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+ 
+diff --git a/sympy/utilities/tests/test_autowrap.py b/sympy/utilities/tests/test_autowrap.py
+index 47fe933dc..3583cbc84 100644
+--- a/sympy/utilities/tests/test_autowrap.py
++++ b/sympy/utilities/tests/test_autowrap.py
+@@ -84,6 +84,28 @@ def test_cython_wrapper_inoutarg():
+     assert source == expected
+ 
+ 
++def test_cython_wrapper_unused_array_arg():
++    # issue #16792: an array argument that does not appear in the expression
++    # has to keep its array prototype
++    from sympy import MatrixSymbol
++    x = MatrixSymbol('x', 2, 1)
++    routine = make_routine("test", 1.0, argument_sequence=(x,))
++    code_gen = CythonCodeWrapper(C99CodeGen())
++    source = get_string(code_gen.dump_pyx, [routine])
++
++    expected = (
++        "import numpy as np\n"
++        "cimport numpy as np\n"
++        "\n"
++        "cdef extern from 'file.h':\n"
++        "    double test(double *x)\n"
++        "\n"
++        "def test_c(np.ndarray[np.double_t, ndim=2] x):\n"
++        "\n"
++        "    return test(<double*> x.data)")
++    assert source == expected
++
++
+ def test_cython_wrapper_compile_flags():
+     from sympy import Equality
+     x, y, z = symbols('x,y,z')
+diff --git a/sympy/utilities/tests/test_codegen.py b/sympy/utilities/tests/test_codegen.py
+index 1cd56e12d..9d38f6460 100644
+--- a/sympy/utilities/tests/test_codegen.py
++++ b/sympy/utilities/tests/test_codegen.py
+@@ -1,6 +1,6 @@
+ from sympy.core import symbols, Eq, pi, Catalan, Lambda, Dummy
+ from sympy.core.compatibility import StringIO
+-from sympy import erf, Integral, Symbol
++from sympy import erf, Integral, Symbol, S, IndexedBase
+ from sympy import Equality
+ from sympy.matrices import Matrix, MatrixSymbol
+ from sympy.utilities.codegen import (
+@@ -1556,3 +1556,51 @@ def test_fcode_complex():
+         )
+     assert source==expected
+     sympy.utilities.codegen.COMPLEX_ALLOWED = False
++
++
++def test_codegen_unused_array_argument():
++    # issue #16792: an array argument that does not show up in the expression
++    # still has to be generated as an array, not as a scalar
++    x = MatrixSymbol('x', 2, 1)
++
++    routine = make_routine('test', 1.0, argument_sequence=(x,))
++    assert len(routine.arguments) == 1
++    arg = routine.arguments[0]
++    assert isinstance(arg, InputArgument)
++    assert arg.dimensions == [(S.Zero, 1), (S.Zero, 0)]
++
++    result = codegen(('test', 1.0), 'C', 'test', header=False, empty=False,
++                     argument_sequence=(x,))
++    source = result[0][1]
++    expected = (
++        '#include "test.h"\n'
++        '#include <math.h>\n'
++        'double test(double *x) {\n'
++        '   double test_result;\n'
++        '   test_result = 1.0;\n'
++        '   return test_result;\n'
++        '}\n'
++    )
++    assert source == expected
++
++    result = codegen(('test', 1.0), 'F95', 'test', header=False, empty=False,
++                     argument_sequence=(x,))
++    source = result[0][1]
++    assert 'REAL*8, intent(in), dimension(1:2, 1:1) :: x' in source
++
++
++def test_codegen_unused_indexed_base_argument():
++    # plain scalars and unbounded IndexedBase arguments stay scalars
++    x = IndexedBase('x', shape=(3,))
++    y = symbols('y')
++
++    routine = make_routine('test', 1.0, argument_sequence=(x, y))
++    args = routine.arguments
++    assert [str(a.name) for a in args] == ['x', 'y']
++    assert args[0].dimensions == [(S.Zero, 2)]
++    assert not args[1].dimensions
++
++    result = codegen(('test', 1.0), 'C', 'test', header=False, empty=False,
++                     argument_sequence=(x, y))
++    source = result[0][1]
++    assert 'double test(double *x, double y) {' in source

@@ -1,0 +1,93 @@
+diff --git a/requests/sessions.py b/requests/sessions.py
+index 425db22..2eef6ab 100644
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -180,6 +180,12 @@ class SessionRedirectMixin(object):
+ 
+             extract_cookies_to_jar(self.cookies, prepared_request, resp.raw)
+ 
++            # The next iteration must start from the request that was actually
++            # issued, not from the original one: an intermediate redirect may
++            # have changed the method (e.g. a 303 turning POST into GET) and
++            # dropped the body, and later redirects must respect that.
++            req = prepared_request
++
+             i += 1
+             yield resp
+ 
+diff --git a/test_requests.py b/test_requests.py
+index 17de849..f311004 100755
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -767,6 +767,71 @@ class RequestsTestCase(unittest.TestCase):
+         assert r.status_code == 200
+         assert r.url.lower() == url.lower()
+ 
++    def _run_fake_redirect_chain(self, chain, method, url, **kwargs):
++        """Drive a redirect chain against a canned set of responses.
++
++        Returns the requests that were actually transmitted.
++        """
++        sent = []
++
++        class DummyRaw(object):
++            def release_conn(self):
++                pass
++
++            def read(self, *args, **kwargs):
++                return b''
++
++        class FakeRedirectAdapter(HTTPAdapter):
++            def send(self, request, **kwargs):
++                sent.append((request.method, request.url, request.body,
++                             request.headers.get('Content-Length')))
++                status_code, location = chain.pop(0)
++                response = requests.Response()
++                response.status_code = status_code
++                response.url = request.url
++                response.request = request
++                if location is not None:
++                    response.headers['Location'] = location
++                response.raw = DummyRaw()
++                response._content = b''
++                return response
++
++        session = requests.Session()
++        session.mount('http://', FakeRedirectAdapter())
++        session.request(method, url, **kwargs)
++        return sent
++
++    def test_redirect_303_then_307_keeps_converted_method(self):
++        """A 303 turning a POST into a GET must be honoured by a later 307."""
++        sent = self._run_fake_redirect_chain(
++            [(303, '/new_thing_1513'),
++             (307, '//failover.example.com/new_thing_1513'),
++             (200, None)],
++            'POST', 'http://server.example.com/do_something',
++            data='payload'
++        )
++
++        assert sent == [
++            ('POST', 'http://server.example.com/do_something',
++             'payload', '7'),
++            ('GET', 'http://server.example.com/new_thing_1513', None, None),
++            ('GET', 'http://failover.example.com/new_thing_1513', None, None),
++        ]
++
++    def test_redirect_307_keeps_post_body(self):
++        """A 307 on the first hop must still replay the original POST."""
++        sent = self._run_fake_redirect_chain(
++            [(307, '/moved'), (200, None)],
++            'POST', 'http://server.example.com/do_something',
++            data='payload'
++        )
++
++        assert sent == [
++            ('POST', 'http://server.example.com/do_something',
++             'payload', '7'),
++            ('POST', 'http://server.example.com/moved', 'payload', '7'),
++        ]
++
+     def test_transport_adapter_ordering(self):
+         s = requests.Session()
+         order = ['https://', 'http://']

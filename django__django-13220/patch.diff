@@ -1,0 +1,128 @@
+diff --git a/django/core/exceptions.py b/django/core/exceptions.py
+index dc084b8692..45aea1f0a4 100644
+--- a/django/core/exceptions.py
++++ b/django/core/exceptions.py
+@@ -182,6 +182,29 @@ class ValidationError(Exception):
+     def __repr__(self):
+         return 'ValidationError(%s)' % self
+ 
++    def __eq__(self, other):
++        if not isinstance(other, ValidationError):
++            return NotImplemented
++        return self._error_key() == other._error_key()
++
++    def __hash__(self):
++        return hash(self._error_key())
++
++    def _error_key(self):
++        """
++        Return a canonical, hashable representation of the errors so that
++        ValidationErrors raised with the same errors compare equal, regardless
++        of the order in which errors were raised for a field or in
++        non_field_errors.
++        """
++        if hasattr(self, 'error_dict'):
++            errors = self.message_dict
++        else:
++            errors = {NON_FIELD_ERRORS: self.messages}
++        return tuple(sorted(
++            (field, tuple(sorted(messages))) for field, messages in errors.items()
++        ))
++
+ 
+ class EmptyResultSet(Exception):
+     """A database query predicate is impossible."""
+diff --git a/docs/ref/exceptions.txt b/docs/ref/exceptions.txt
+index ae2180ff9f..e8375fb16a 100644
+--- a/docs/ref/exceptions.txt
++++ b/docs/ref/exceptions.txt
+@@ -152,6 +152,12 @@ Django core exception classes are defined in ``django.core.exceptions``.
+     :ref:`Model Field Validation <validating-objects>` and the
+     :doc:`Validator Reference </ref/validators>`.
+ 
++    .. versionchanged:: 3.2
++
++        :exc:`ValidationError` instances now compare equal if they were created
++        with the same errors, regardless of the order in which the errors were
++        raised for a field or in :data:`NON_FIELD_ERRORS`.
++
+ ``NON_FIELD_ERRORS``
+ ~~~~~~~~~~~~~~~~~~~~
+ 
+diff --git a/docs/releases/3.2.txt b/docs/releases/3.2.txt
+index 10468ac655..4a32e1ecba 100644
+--- a/docs/releases/3.2.txt
++++ b/docs/releases/3.2.txt
+@@ -166,6 +166,13 @@ Error Reporting
+ 
+ * ...
+ 
++Exceptions
++~~~~~~~~~~
++
++* :exc:`~django.core.exceptions.ValidationError` instances now compare equal if
++  they were created with the same errors, regardless of the order in which the
++  errors were raised for a field or in ``NON_FIELD_ERRORS``.
++
+ File Storage
+ ~~~~~~~~~~~~
+ 
+diff --git a/tests/test_exceptions/test_validation_error.py b/tests/test_exceptions/test_validation_error.py
+index a0bbfaf77e..21ac30f9db 100644
+--- a/tests/test_exceptions/test_validation_error.py
++++ b/tests/test_exceptions/test_validation_error.py
+@@ -14,3 +14,54 @@ class TestValidationError(unittest.TestCase):
+         message_dict['field2'] = ['E3', 'E4']
+         exception = ValidationError(message_dict)
+         self.assertEqual(sorted(exception.messages), ['E1', 'E2', 'E3', 'E4'])
++
++    def test_eq(self):
++        self.assertEqual(ValidationError('foo'), ValidationError('foo'))
++        self.assertEqual(
++            ValidationError('foo', code='invalid', params={'value': 'bar'}),
++            ValidationError('foo', code='invalid', params={'value': 'bar'}),
++        )
++        self.assertEqual(
++            ValidationError({'field1': ['E1', 'E2'], 'field2': ['E3']}),
++            ValidationError({'field1': ['E1', 'E2'], 'field2': ['E3']}),
++        )
++
++    def test_eq_ignores_error_order(self):
++        self.assertEqual(
++            ValidationError(['E1', 'E2']),
++            ValidationError(['E2', 'E1']),
++        )
++        self.assertEqual(
++            ValidationError({'field': ['E1', 'E2']}),
++            ValidationError({'field': ['E2', 'E1']}),
++        )
++        self.assertEqual(
++            ValidationError({'field1': ['E1'], 'field2': ['E2']}),
++            ValidationError({'field2': ['E2'], 'field1': ['E1']}),
++        )
++
++    def test_neq(self):
++        self.assertNotEqual(ValidationError('E1'), ValidationError('E2'))
++        self.assertNotEqual(ValidationError(['E1', 'E2']), ValidationError(['E1']))
++        self.assertNotEqual(
++            ValidationError({'field1': ['E1']}),
++            ValidationError({'field2': ['E1']}),
++        )
++        self.assertNotEqual(ValidationError('E1'), 'E1')
++        self.assertNotEqual(ValidationError('E1'), Exception('E1'))
++
++    def test_eq_with_message_params(self):
++        self.assertEqual(
++            ValidationError('Value %(value)s is invalid.', params={'value': 'x'}),
++            ValidationError('Value %(value)s is invalid.', params={'value': 'x'}),
++        )
++        self.assertNotEqual(
++            ValidationError('Value %(value)s is invalid.', params={'value': 'x'}),
++            ValidationError('Value %(value)s is invalid.', params={'value': 'y'}),
++        )
++
++    def test_hash(self):
++        self.assertEqual(
++            len({ValidationError('E1'), ValidationError('E1')}),
++            1,
++        )

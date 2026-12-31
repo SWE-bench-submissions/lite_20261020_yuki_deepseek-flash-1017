@@ -1,0 +1,84 @@
+diff --git a/sympy/polys/polytools.py b/sympy/polys/polytools.py
+index c9e77a901f..c0f77558f5 100644
+--- a/sympy/polys/polytools.py
++++ b/sympy/polys/polytools.py
+@@ -5895,6 +5895,67 @@ def _factors_product(factors):
+     return Mul(*[f.as_expr()**k for f, k in factors])
+ 
+ 
++def _combine_sqf_factors(coeff, factors):
++    """Combine square-free factors with the same multiplicity.
++
++    A polynomial given as a product, e.g. ``(x - 1)**2*(x - 2)**2``, is
++    processed factor by factor, so factors with the same multiplicity have
++    to be combined in order to obtain the same result as for the expanded
++    polynomial, namely ``(x**2 - 3*x + 2, 2)`` instead of ``(x - 1, 2)``
++    and ``(x - 2, 2)``.
++    """
++    groups, others = {}, []
++
++    for f, k in factors:
++        if f.is_Poly:
++            groups.setdefault((k, f.gens), []).append(f)
++        else:
++            others.append((f, k))
++
++    result = []
++
++    for (k, gens), fs in groups.items():
++        if len(fs) == 1:
++            result.append((fs[0], k))
++            continue
++
++        poly = fs[0]
++
++        for g in fs[1:]:
++            poly = poly*g
++
++        if len(gens) > 1:
++            # dmp_sqf_list may discard factors which depend on the other
++            # generators, so the product is used as it is here
++            result.append((poly, k))
++            continue
++
++        c, sqf = poly.sqf_list()
++
++        if c is not S.One:
++            coeff *= c**k
++
++        result.extend([(g, m*k) for g, m in sqf])
++
++    return coeff, result + others
++
++
++def _combine_factors(factors):
++    """Merge factors with the same base by adding their multiplicities. """
++    bases = {}
++
++    for f, k in factors:
++        base = f.as_expr()
++
++        if base in bases:
++            g, m = bases[base]
++            bases[base] = (g, m + k)
++        else:
++            bases[base] = (f, k)
++
++    return list(bases.values())
++
++
+ def _symbolic_factor_list(expr, opt, method):
+     """Helper function for :func:`_symbolic_factor`. """
+     coeff, factors = S.One, []
+@@ -5950,6 +6011,11 @@ def _symbolic_factor_list(expr, opt, method):
+ 
+                 factors.append((_factors_product(other), exp))
+ 
++    if method == 'sqf':
++        coeff, factors = _combine_sqf_factors(coeff, factors)
++
++    factors = _combine_factors(factors)
++
+     return coeff, factors
+ 
+ 

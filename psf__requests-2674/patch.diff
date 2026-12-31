@@ -1,0 +1,160 @@
+diff --git a/requests/adapters.py b/requests/adapters.py
+index 841cbbf..9895d70 100644
+--- a/requests/adapters.py
++++ b/requests/adapters.py
+@@ -27,9 +27,10 @@ from .packages.urllib3.exceptions import ProtocolError
+ from .packages.urllib3.exceptions import ReadTimeoutError
+ from .packages.urllib3.exceptions import SSLError as _SSLError
+ from .packages.urllib3.exceptions import ResponseError
++from .packages.urllib3.exceptions import TimeoutError as _TimeoutError
+ from .cookies import extract_cookies_to_jar
+ from .exceptions import (ConnectionError, ConnectTimeout, ReadTimeout, SSLError,
+-                         ProxyError, RetryError)
++                         ProxyError, RetryError, Timeout)
+ from .auth import _basic_auth_str
+ 
+ DEFAULT_POOLBLOCK = False
+@@ -419,16 +420,32 @@ class HTTPAdapter(BaseAdapter):
+             if isinstance(e.reason, ResponseError):
+                 raise RetryError(e, request=request)
+ 
++            if isinstance(e.reason, _ProxyError):
++                # A failure talking to the proxy: surface it as a
++                # requests.exceptions.ProxyError rather than a bare
++                # ConnectionError.
++                raise ProxyError(e, request=request)
++
++            if isinstance(e.reason, _SSLError):
++                # Some urllib3 versions wrap SSL failures in a MaxRetryError.
++                raise SSLError(e, request=request)
++
+             raise ConnectionError(e, request=request)
+ 
+         except _ProxyError as e:
+-            raise ProxyError(e)
++            raise ProxyError(e, request=request)
+ 
+         except (_SSLError, _HTTPError) as e:
+             if isinstance(e, _SSLError):
+                 raise SSLError(e, request=request)
+             elif isinstance(e, ReadTimeoutError):
+                 raise ReadTimeout(e, request=request)
++            elif isinstance(e, ConnectTimeoutError):
++                raise ConnectTimeout(e, request=request)
++            elif isinstance(e, _TimeoutError):
++                # A timeout that did not come from reading the response body:
++                # never let urllib3's exceptions escape the Requests API.
++                raise Timeout(e, request=request)
+             else:
+                 raise
+ 
+diff --git a/requests/models.py b/requests/models.py
+index 4270c64..a08cfc9 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -20,10 +20,13 @@ from .packages.urllib3.fields import RequestField
+ from .packages.urllib3.filepost import encode_multipart_formdata
+ from .packages.urllib3.util import parse_url
+ from .packages.urllib3.exceptions import (
+-    DecodeError, ReadTimeoutError, ProtocolError, LocationParseError)
++    DecodeError, ReadTimeoutError, ProtocolError, LocationParseError,
++    SSLError, TimeoutError)
++from .packages.urllib3.exceptions import HTTPError as BaseHTTPError
+ from .exceptions import (
+     HTTPError, MissingSchema, InvalidURL, ChunkedEncodingError,
+     ContentDecodingError, ConnectionError, StreamConsumedError)
++from .exceptions import SSLError as RequestsSSLError
+ from .utils import (
+     guess_filename, get_auth_from_url, requote_uri,
+     stream_decode_response_unicode, to_key_val_list, parse_header_links,
+@@ -662,6 +665,15 @@ class Response(object):
+                     raise ContentDecodingError(e)
+                 except ReadTimeoutError as e:
+                     raise ConnectionError(e)
++                except SSLError as e:
++                    raise RequestsSSLError(e)
++                except TimeoutError as e:
++                    raise ConnectionError(e)
++                except BaseHTTPError as e:
++                    # Never leak urllib3's exceptions out of the Requests
++                    # API: users should only ever need to catch
++                    # requests.exceptions types.
++                    raise ConnectionError(e)
+             else:
+                 # Standard file-like object.
+                 while True:
+diff --git a/test_requests.py b/test_requests.py
+index 5f4f472..069d94c 100755
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -781,6 +781,70 @@ class RequestsTestCase(unittest.TestCase):
+         chunks = r.iter_content(decode_unicode=True)
+         assert all(isinstance(chunk, str) for chunk in chunks)
+ 
++    def test_response_iter_content_wraps_urllib3_errors(self):
++        """urllib3's exceptions must never escape through the Requests API."""
++        from requests.packages.urllib3 import exceptions as urllib3_exceptions
++
++        class ErroringRaw(object):
++            def __init__(self, error):
++                self.error = error
++
++            def stream(self, amt, decode_content=None):
++                raise self.error
++                yield b''  # pragma: no cover
++
++        cases = [
++            (urllib3_exceptions.DecodeError('bad gzip'),
++             requests.exceptions.ContentDecodingError),
++            (urllib3_exceptions.ProtocolError('connection broken'),
++             requests.exceptions.ChunkedEncodingError),
++            (urllib3_exceptions.ReadTimeoutError(None, None, 'read timed out'),
++             requests.exceptions.ConnectionError),
++            (urllib3_exceptions.SSLError('bad ssl'),
++             requests.exceptions.SSLError),
++            (urllib3_exceptions.TimeoutError('timed out'),
++             requests.exceptions.ConnectionError),
++        ]
++
++        for error, expected in cases:
++            r = requests.Response()
++            r.status_code = 200
++            r.raw = ErroringRaw(error)
++            with pytest.raises(expected) as excinfo:
++                list(r.iter_content(chunk_size=128))
++            assert isinstance(excinfo.value, requests.exceptions.RequestException)
++
++    def test_response_content_wraps_urllib3_errors(self):
++        """Reading ``Response.content`` must not leak urllib3 exceptions."""
++        from requests.packages.urllib3 import exceptions as urllib3_exceptions
++
++        class ErroringRaw(object):
++            def stream(self, amt, decode_content=None):
++                raise urllib3_exceptions.DecodeError('bad gzip')
++                yield b''  # pragma: no cover
++
++        r = requests.Response()
++        r.status_code = 200
++        r.raw = ErroringRaw()
++        with pytest.raises(requests.exceptions.ContentDecodingError):
++            r.content
++
++    def test_adapter_wraps_urllib3_timeout(self):
++        """A timeout escaping the adapter is wrapped in a Requests timeout."""
++        from requests.packages.urllib3 import exceptions as urllib3_exceptions
++
++        s = requests.Session()
++        s.trust_env = False
++        adapter = s.get_adapter('http://example.com')
++        pool = adapter.poolmanager.connection_from_url('http://example.com')
++
++        def urlopen(*args, **kwargs):
++            raise urllib3_exceptions.TimeoutError('timed out')
++
++        pool.urlopen = urlopen
++        with pytest.raises(requests.exceptions.Timeout):
++            s.get('http://example.com')
++
+     def test_request_and_response_are_pickleable(self):
+         r = requests.get(httpbin('get'))
+ 

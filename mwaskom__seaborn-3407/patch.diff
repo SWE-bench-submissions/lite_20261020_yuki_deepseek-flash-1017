@@ -1,0 +1,99 @@
+diff --git a/seaborn/axisgrid.py b/seaborn/axisgrid.py
+index 75349099..d8bca481 100644
+--- a/seaborn/axisgrid.py
++++ b/seaborn/axisgrid.py
+@@ -29,6 +29,21 @@ _param_docs = DocstringComponents.from_nested_components(
+ )
+ 
+ 
++def _is_var(x, data):
++    """Test whether `x` refers to a single variable in `data`.
++
++    Variable names are usually strings, but they can also be tuples, e.g. when
++    `data` has columns defined by a :class:`pandas.MultiIndex`.
++
++    """
++    if np.isscalar(x):
++        return True
++    try:
++        return x in data.columns
++    except (AttributeError, TypeError):
++        return False
++
++
+ class _BaseGrid:
+     """Base class for grids of subplots."""
+ 
+@@ -1253,9 +1268,9 @@ class PairGrid(Grid):
+         if y_vars is None:
+             y_vars = numeric_cols
+ 
+-        if np.isscalar(x_vars):
++        if _is_var(x_vars, data):
+             x_vars = [x_vars]
+-        if np.isscalar(y_vars):
++        if _is_var(y_vars, data):
+             y_vars = [y_vars]
+ 
+         self.x_vars = x_vars = list(x_vars)
+@@ -1472,8 +1487,8 @@ class PairGrid(Grid):
+                 for ax in diag_axes[1:]:
+                     share_axis(diag_axes[0], ax, "y")
+ 
+-            self.diag_vars = np.array(diag_vars, np.object_)
+-            self.diag_axes = np.array(diag_axes, np.object_)
++            self.diag_vars = diag_vars
++            self.diag_axes = diag_axes
+ 
+         if "hue" not in signature(func).parameters:
+             return self._map_diag_iter_hue(func, **kwargs)
+diff --git a/tests/test_axisgrid.py b/tests/test_axisgrid.py
+index ce8b0eaa..6dd5b656 100644
+--- a/tests/test_axisgrid.py
++++ b/tests/test_axisgrid.py
+@@ -999,6 +999,45 @@ class TestPairGrid:
+                     assert_array_equal(x, self.df[x_var])
+                     assert_array_equal(y, self.df[y_var])
+ 
++    def test_map_diag_multiindex(self):
++
++        # Test that variables can be tuples assigned by a MultiIndex
++        columns = pd.MultiIndex.from_product([["a", "b"], ["x", "y"]])
++        df = pd.DataFrame(rs.normal(size=(10, 4)), columns=columns)
++        df[("c", "s")] = np.tile(["a", "b"], 5)
++
++        g = ag.PairGrid(df)
++        g.map_diag(plt.hist)
++        g.map_offdiag(plt.scatter)
++
++        assert g.x_vars == list(columns)
++        assert g.y_vars == list(columns)
++        assert g.diag_vars == list(columns)
++
++        for var, ax in zip(g.diag_vars, g.diag_axes):
++            assert len(ax.patches) == 10
++            assert pytest.approx(ax.patches[0].get_x()) == df[var].min()
++
++        for i, y_var in enumerate(columns):
++            for j, x_var in enumerate(columns):
++                ax = g.axes[i, j]
++                if x_var != y_var:
++                    x, y = ax.collections[0].get_offsets().T
++                    assert_array_equal(x, df[x_var])
++                    assert_array_equal(y, df[y_var])
++
++        g = ag.PairGrid(df, hue=("c", "s"))
++        g.map_diag(plt.hist)
++        g.map_offdiag(plt.scatter)
++
++        for ax in g.diag_axes:
++            assert len(ax.patches) == 20
++
++        g = ag.pairplot(df, hue=("c", "s"))
++        assert g.x_vars == list(columns)
++        for ax, var in zip(g.axes[-1, :], columns):
++            assert ax.get_xlabel() == str(var)
++
+     def test_map_diag_color(self):
+ 
+         color = "red"

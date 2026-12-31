@@ -1,0 +1,38 @@
+diff --git a/django/contrib/messages/storage/cookie.py b/django/contrib/messages/storage/cookie.py
+index 1d390c71dd..e48d4edb08 100644
+--- a/django/contrib/messages/storage/cookie.py
++++ b/django/contrib/messages/storage/cookie.py
+@@ -19,7 +19,7 @@ class MessageEncoder(json.JSONEncoder):
+             # Using 0/1 here instead of False/True to produce more compact json
+             is_safedata = 1 if isinstance(obj.message, SafeData) else 0
+             message = [self.message_key, is_safedata, obj.level, obj.message]
+-            if obj.extra_tags:
++            if obj.extra_tags is not None:
+                 message.append(obj.extra_tags)
+             return message
+         return super().default(obj)
+diff --git a/tests/messages_tests/test_cookie.py b/tests/messages_tests/test_cookie.py
+index 53cf693f61..35d35d4211 100644
+--- a/tests/messages_tests/test_cookie.py
++++ b/tests/messages_tests/test_cookie.py
+@@ -163,6 +163,20 @@ class CookieTests(BaseTests, SimpleTestCase):
+         decoded_messages = json.loads(value, cls=MessageDecoder)
+         self.assertEqual(messages, decoded_messages)
+ 
++    def test_extra_tags(self):
++        """
++        A message with empty string (or non-empty) extra_tags keeps its
++        value after a round trip through the encoder and decoder.
++        """
++        storage = self.get_storage()
++        for extra_tags in ['', 'tag1 tag2', None]:
++            with self.subTest(extra_tags=extra_tags):
++                message = Message(constants.INFO, 'Test message', extra_tags=extra_tags)
++                decoded = storage._decode(storage._encode(message))
++                self.assertIsInstance(decoded, Message)
++                self.assertEqual(decoded.extra_tags, extra_tags)
++                self.assertEqual(decoded.extra_tags is None, extra_tags is None)
++
+     def test_safedata(self):
+         """
+         A message containing SafeData is keeping its safe status when

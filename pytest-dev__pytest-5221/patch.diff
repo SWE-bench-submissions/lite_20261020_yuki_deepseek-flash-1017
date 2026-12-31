@@ -1,0 +1,171 @@
+diff --git a/changelog/5221.feature.rst b/changelog/5221.feature.rst
+new file mode 100644
+index 00000000..da9d7955
+--- /dev/null
++++ b/changelog/5221.feature.rst
+@@ -0,0 +1,2 @@
++Show the fixture's scope (unless it is ``function``, which is the default) in the
++output of ``pytest --fixtures``, and always display the location of the fixtures.
+diff --git a/doc/en/fixture.rst b/doc/en/fixture.rst
+index 23b32e9a..030eaa1f 100644
+--- a/doc/en/fixture.rst
++++ b/doc/en/fixture.rst
+@@ -122,6 +122,9 @@ with a list of available function arguments.
+ 
+     to see available fixtures (fixtures with leading ``_`` are only shown if you add the ``-v`` option).
+ 
++    The output also displays the location of each fixture and, for fixtures which are not
++    ``function`` scoped, its scope (for example ``smtp_connection [session scope]``).
++
+ Fixtures: a prime example of dependency injection
+ ---------------------------------------------------
+ 
+diff --git a/src/_pytest/python.py b/src/_pytest/python.py
+index 37735784..1aa17ec6 100644
+--- a/src/_pytest/python.py
++++ b/src/_pytest/python.py
+@@ -1342,11 +1342,11 @@ def _showfixtures_main(config, session):
+                 currentmodule = module
+         if verbose <= 0 and argname[0] == "_":
+             continue
+-        if verbose > 0:
+-            funcargspec = "%s -- %s" % (argname, bestrel)
+-        else:
+-            funcargspec = argname
+-        tw.line(funcargspec, green=True)
++        tw.write(argname, green=True)
++        if fixturedef.scope != "function":
++            tw.write(" [%s scope]" % fixturedef.scope, cyan=True)
++        tw.write(" -- %s" % bestrel, yellow=True)
++        tw.line()
+         loc = getlocation(fixturedef.func, curdir)
+         doc = fixturedef.func.__doc__ or ""
+         if doc:
+diff --git a/testing/python/fixtures.py b/testing/python/fixtures.py
+index 48f8028e..219d791f 100644
+--- a/testing/python/fixtures.py
++++ b/testing/python/fixtures.py
+@@ -3043,6 +3043,46 @@ class TestShowFixtures(object):
+         result = testdir.runpytest("--fixtures", "-v")
+         result.stdout.fnmatch_lines(["*tmpdir*--*tmpdir.py*", "*temporary directory*"])
+ 
++    def test_show_fixtures_with_scope(self, testdir):
++        p = testdir.makepyfile(
++            '''
++            import pytest
++
++            @pytest.fixture(scope="module")
++            def arg1():
++                """hello world"""
++
++            @pytest.fixture
++            def arg2():
++                """function scoped"""
++        '''
++        )
++        result = testdir.runpytest("--fixtures", p)
++        result.stdout.fnmatch_lines(
++            """
++            * fixtures defined from*
++            arg1*[module scope]*
++            *hello world*
++            arg2 -- *
++            *function scoped*
++        """
++        )
++        # the default "function" scope is not shown explicitly
++        assert "[function scope]" not in result.stdout.str()
++
++    def test_show_fixtures_with_scope_verbose(self, testdir):
++        p = testdir.makepyfile(
++            '''
++            import pytest
++
++            @pytest.fixture(scope="session")
++            def arg1():
++                """hello world"""
++        '''
++        )
++        result = testdir.runpytest("--fixtures", "-v", p)
++        result.stdout.fnmatch_lines(["*arg1*[session scope]*--*", "*hello world*"])
++
+     def test_show_fixtures_testmodule(self, testdir):
+         p = testdir.makepyfile(
+             '''
+@@ -3058,7 +3098,7 @@ class TestShowFixtures(object):
+         result = testdir.runpytest("--fixtures", p)
+         result.stdout.fnmatch_lines(
+             """
+-            *tmpdir
++            *tmpdir*
+             *fixtures defined from*
+             *arg1*
+             *hello world*
+@@ -3120,10 +3160,10 @@ class TestShowFixtures(object):
+             textwrap.dedent(
+                 """\
+                 * fixtures defined from test_show_fixtures_trimmed_doc *
+-                arg2
++                arg2 -- *
+                     line1
+                     line2
+-                arg1
++                arg1 -- *
+                     line1
+                     line2
+                 """
+@@ -3149,7 +3189,7 @@ class TestShowFixtures(object):
+             textwrap.dedent(
+                 """\
+                 * fixtures defined from test_show_fixtures_indented_doc *
+-                fixture1
++                fixture1 -- *
+                     line1
+                         indented line
+                 """
+@@ -3175,7 +3215,7 @@ class TestShowFixtures(object):
+             textwrap.dedent(
+                 """\
+                 * fixtures defined from test_show_fixtures_indented_doc_first_line_unindented *
+-                fixture1
++                fixture1 -- *
+                     line1
+                     line2
+                         indented line
+@@ -3203,7 +3243,7 @@ class TestShowFixtures(object):
+             textwrap.dedent(
+                 """\
+                 * fixtures defined from test_show_fixtures_indented_in_class *
+-                fixture1
++                fixture1 -- *
+                     line1
+                     line2
+                         indented line
+@@ -3245,11 +3285,11 @@ class TestShowFixtures(object):
+         result.stdout.fnmatch_lines(
+             """
+             * fixtures defined from test_a *
+-            fix_a
++            fix_a -- *
+                 Fixture A
+ 
+             * fixtures defined from test_b *
+-            fix_b
++            fix_b -- *
+                 Fixture B
+         """
+         )
+@@ -3285,11 +3325,11 @@ class TestShowFixtures(object):
+         result.stdout.fnmatch_lines(
+             """
+             * fixtures defined from conftest *
+-            arg1
++            arg1 -- *
+                 Hello World in conftest.py
+ 
+             * fixtures defined from test_show_fixtures_with_same_name *
+-            arg1
++            arg1 -- *
+                 Hi from test module
+         """
+         )

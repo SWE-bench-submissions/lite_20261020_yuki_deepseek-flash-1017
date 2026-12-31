@@ -1,0 +1,90 @@
+diff --git a/changelog/7490.bugfix.rst b/changelog/7490.bugfix.rst
+new file mode 100644
+index 000000000..42e3c85a7
+--- /dev/null
++++ b/changelog/7490.bugfix.rst
+@@ -0,0 +1,3 @@
++Fixed regression where adding an ``xfail`` marker dynamically during a test
++(for example with ``request.node.add_marker(pytest.mark.xfail(...))``) was
++ignored, causing the test to be reported as a failure instead of xfailed.
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 335e10996..3760ab079 100644
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -16,6 +16,7 @@ from _pytest.config.argparsing import Parser
+ from _pytest.mark.structures import Mark
+ from _pytest.nodes import Item
+ from _pytest.outcomes import fail
++from _pytest.outcomes import OutcomeException
+ from _pytest.outcomes import skip
+ from _pytest.outcomes import xfail
+ from _pytest.reports import BaseReport
+@@ -262,6 +263,17 @@ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+     outcome = yield
+     rep = outcome.get_result()
+     xfailed = item._store.get(xfailed_key, None)
++    # The xfail marker can be added dynamically during the test, for example
++    # with ``request.node.add_marker(pytest.mark.xfail(...))``. In that case
++    # the evaluation done earlier is stale, so refresh it if no xfail mark was
++    # found before.
++    if xfailed is None and not item.config.option.runxfail:
++        try:
++            item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
++        except OutcomeException:
++            # An invalid condition has already been reported as an error of the
++            # item, so don't fail again while generating the report.
++            pass
+     # unittest special case, see setting of unexpectedsuccess_key
+     if unexpectedsuccess_key in item._store and rep.when == "call":
+         reason = item._store[unexpectedsuccess_key]
+diff --git a/testing/test_skipping.py b/testing/test_skipping.py
+index 8fceb37aa..465c84889 100644
+--- a/testing/test_skipping.py
++++ b/testing/test_skipping.py
+@@ -186,6 +186,46 @@ class TestXFail:
+         assert callreport.passed
+         assert callreport.wasxfail == "this is an xfail"
+ 
++    def test_xfail_dynamically_added_marker(self, testdir):
++        """Dynamically adding an xfail marker is honored (#7490)."""
++        p = testdir.makepyfile(
++            """
++            import pytest
++
++            def test_fail(request):
++                request.node.add_marker(pytest.mark.xfail(reason="dynamic"))
++                assert 0
++
++            def test_pass(request):
++                request.node.add_marker(pytest.mark.xfail(reason="dynamic pass"))
++        """
++        )
++        result = testdir.runpytest(p, "-rxs")
++        outcomes = result.parseoutcomes()
++        assert outcomes.get("xfailed") == 1
++        assert outcomes.get("xpassed") == 1
++        result.stdout.fnmatch_lines(["*XFAIL*test_fail*", "*dynamic*"])
++        assert result.ret == 0
++
++        result = testdir.runpytest(p, "--runxfail")
++        outcomes = result.parseoutcomes()
++        assert outcomes.get("failed") == 1
++        assert outcomes.get("passed") == 1
++
++    def test_xfail_dynamically_added_marker_strict(self, testdir):
++        p = testdir.makepyfile(
++            """
++            import pytest
++
++            def test_pass(request):
++                request.node.add_marker(
++                    pytest.mark.xfail(reason="dynamic strict", strict=True)
++                )
++        """
++        )
++        result = testdir.runpytest(p, "-rx")
++        result.stdout.fnmatch_lines(["*XPASS(strict)*dynamic strict*", "*1 failed*"])
++
+     def test_xfail_using_platform(self, testdir):
+         """
+         Verify that platform can be used with xfail statements.

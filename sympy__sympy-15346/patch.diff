@@ -1,0 +1,48 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 644b06d46..b638be56e 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,8 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, rad, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, exp, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise)
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise, Rational,
++    acos)
+ 
+ from sympy.core.compatibility import long
+ from sympy.utilities.pytest import XFAIL
+@@ -402,6 +403,17 @@ def valid(a, b):
+         assert valid(s, 2*sinh(a))
+ 
+ 
++def test_issue_15346():
++    # trigsimp should recognize a cos*cos + sin*sin pair even when the
++    # angles are rational numbers (TRmorrie must not hide the pair)
++    r = sin(Rational(1, 50))*sin(Rational(1, 25)) + \
++        cos(Rational(1, 50))*cos(Rational(1, 25))
++    assert trigsimp(r) == cos(Rational(1, 50))
++    assert simplify(r) == cos(Rational(1, 50))
++    assert simplify(acos(r)) == Rational(1, 50)
++    assert trigsimp(cos(1)*cos(2) + sin(1)*sin(2)) == cos(1)
++
++
+ def test_powsimp_on_numbers():
+     assert 2**(S(1)/3 - 2) == 2**(S(1)/3)/4
+ 
+diff --git a/sympy/simplify/trigsimp.py b/sympy/simplify/trigsimp.py
+index 8ba346adb..84cc89130 100644
+--- a/sympy/simplify/trigsimp.py
++++ b/sympy/simplify/trigsimp.py
+@@ -1143,6 +1143,11 @@ def _futrig(e, **kwargs):
+         lambda x: _eapply(factor, x, trigs),
+         TR14,  # factored powers of identities
+         [identity, lambda x: _eapply(_mexpand, x, trigs)],
++        # TRmorrie rewrites a product cos(a)*cos(2*a)*... as a quotient of
++        # sines; when only a product like cos(x)*cos(y) is present this can
++        # hide a cos*cos + sin*sin pair from TR10i (issue 15346), so collect
++        # sin-cos arguments before applying TRmorrie as well as after it
++        TR10i,  # sin-cos products > sin-cos of sums
+         TRmorrie,
+         TR10i,  # sin-cos products > sin-cos of sums
+         [identity, TR8],  # sin-cos products -> sin-cos of sums

@@ -1,0 +1,76 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index abbb1e37cb..a8f5b61fbe 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -727,7 +727,7 @@ class SQLCompiler:
+         # If we get to this point and the field is a relation to another model,
+         # append the default ordering for that model unless it is the pk
+         # shortcut or the attribute name of the field that is specified.
+-        if field.is_relation and opts.ordering and getattr(field, 'attname', None) != name and name != 'pk':
++        if field.is_relation and opts.ordering and getattr(field, 'attname', None) != pieces[-1] and name != 'pk':
+             # Firstly, avoid infinite loops.
+             already_seen = already_seen or set()
+             join_tuple = tuple(getattr(self.query.alias_map[j], 'join_cols', None) for j in joins)
+diff --git a/tests/ordering/models.py b/tests/ordering/models.py
+index 2efb743e44..e807854369 100644
+--- a/tests/ordering/models.py
++++ b/tests/ordering/models.py
+@@ -59,3 +59,15 @@ class Reference(models.Model):
+ 
+     class Meta:
+         ordering = ('article',)
++
++
++class SelfRef(models.Model):
++    class Meta:
++        ordering = ('-id',)
++
++    root = models.ForeignKey('self', models.CASCADE, null=True)
++    value = models.BigIntegerField(null=True)
++
++
++class SelfRefRelated(models.Model):
++    record = models.ForeignKey(SelfRef, models.CASCADE)
+diff --git a/tests/ordering/tests.py b/tests/ordering/tests.py
+index a9cc729c45..a4ec083106 100644
+--- a/tests/ordering/tests.py
++++ b/tests/ordering/tests.py
+@@ -8,7 +8,10 @@ from django.db.models import (
+ from django.db.models.functions import Upper
+ from django.test import TestCase
+ 
+-from .models import Article, Author, ChildArticle, OrderedByFArticle, Reference
++from .models import (
++    Article, Author, ChildArticle, OrderedByFArticle, Reference, SelfRef,
++    SelfRefRelated,
++)
+ 
+ 
+ class OrderingTests(TestCase):
+@@ -343,6 +346,26 @@ class OrderingTests(TestCase):
+             attrgetter("headline")
+         )
+ 
++    def test_order_by_self_referencing_fk_attname(self):
++        """
++        Ordering by the attname of a foreign key reached through a relation
++        doesn't inherit the related model's ordering, and doesn't add a
++        useless join (#13033).
++        """
++        one_a = SelfRef.objects.create(value=1)
++        one_b = SelfRef.objects.create(root=one_a, value=2)
++        one_c = SelfRef.objects.create(root=one_b, value=3)
++        two_b = SelfRefRelated.objects.create(record=one_b)
++        two_c = SelfRefRelated.objects.create(record=one_c)
++        self.assertSequenceEqual(
++            SelfRefRelated.objects.order_by('record__root_id'),
++            [two_b, two_c],
++        )
++        self.assertSequenceEqual(
++            SelfRefRelated.objects.order_by('-record__root_id'),
++            [two_c, two_b],
++        )
++
+     def test_order_by_f_expression(self):
+         self.assertQuerysetEqual(
+             Article.objects.order_by(F('headline')), [

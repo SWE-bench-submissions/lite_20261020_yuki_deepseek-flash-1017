@@ -1,0 +1,60 @@
+diff --git a/sympy/functions/elementary/complexes.py b/sympy/functions/elementary/complexes.py
+index 66a96335eb..107dba5637 100644
+--- a/sympy/functions/elementary/complexes.py
++++ b/sympy/functions/elementary/complexes.py
+@@ -607,6 +607,12 @@ def eval(cls, arg):
+             arg2 = -S.ImaginaryUnit * arg
+             if arg2.is_extended_nonnegative:
+                 return arg2
++        if arg.is_extended_real:
++            # the sign of a real arg is unknown so nothing more can be
++            # done; note that using sqrt(arg*conj(arg)) here would just
++            # evaluate back to Abs(arg) (and could recurse infinitely
++            # when the conjugate is not structurally identical to arg)
++            return
+         # reject result if all new conjugates are just wrappers around
+         # an expression that was already in the arg
+         conj = signsimp(arg.conjugate(), evaluate=False)
+diff --git a/sympy/functions/elementary/tests/test_complexes.py b/sympy/functions/elementary/tests/test_complexes.py
+index 396b887e00..1759af34f8 100644
+--- a/sympy/functions/elementary/tests/test_complexes.py
++++ b/sympy/functions/elementary/tests/test_complexes.py
+@@ -1,5 +1,5 @@
+ from sympy import (
+-    Abs, acos, adjoint, arg, atan, atan2, conjugate, cos, DiracDelta,
++    Abs, acos, acosh, adjoint, arg, atan, atan2, conjugate, cos, DiracDelta,
+     E, exp, expand, Expr, Function, Heaviside, I, im, log, nan, oo,
+     pi, Rational, re, S, sign, sin, sqrt, Symbol, symbols, transpose,
+     zoo, exp_polar, Piecewise, Interval, comp, Integral, Matrix,
+@@ -981,3 +981,16 @@ def test_issue_15893():
+     x = Symbol('x', real=True)
+     eq = Derivative(Abs(f(x)), f(x))
+     assert eq.doit() == sign(f(x))
++
++
++def test_issue_21627():
++    # Abs of a real expression of unknown sign used to be rewritten as
++    # sqrt(arg*conjugate(arg)) which recursed infinitely when the
++    # conjugate was not structurally identical to arg
++    g = Symbol('g')
++    arg = im(acos(-I + acosh(-g + I)))
++    assert arg.is_extended_real is True
++    assert unchanged(Abs, arg)
++    # the rewrite is still used for arguments that need not be real
++    x = Symbol('x')
++    assert not isinstance(Abs(conjugate(x) - 1), Abs)
+diff --git a/sympy/functions/elementary/tests/test_hyperbolic.py b/sympy/functions/elementary/tests/test_hyperbolic.py
+index 24c2fae25d..29786d3cd6 100644
+--- a/sympy/functions/elementary/tests/test_hyperbolic.py
++++ b/sympy/functions/elementary/tests/test_hyperbolic.py
+@@ -1151,3 +1151,10 @@ def test_sign_assumptions():
+     assert sech(p).is_positive is True
+     assert coth(n).is_negative is True
+     assert coth(p).is_positive is True
++
++
++def test_issue_21627():
++    # recursion error in Abs.eval when the argument is real but its
++    # conjugate is not structurally identical to it
++    g = Symbol('g')
++    assert cosh(acos(-I + acosh(-g + I))).is_zero is None

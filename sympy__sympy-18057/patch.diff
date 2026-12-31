@@ -1,0 +1,121 @@
+diff --git a/sympy/core/sympify.py b/sympy/core/sympify.py
+index ed4ea6ce5e..e9ff2f0f7c 100644
+--- a/sympy/core/sympify.py
++++ b/sympy/core/sympify.py
+@@ -239,6 +239,19 @@ def sympify(a, locals=None, convert_xor=True, strict=False, rational=False,
+     [1],
+     [2]])
+ 
++    Objects for which no conversion is defined raise a ``SympifyError``. The
++    ``repr`` (or ``str``) of an arbitrary object is never parsed as a SymPy
++    expression, since parsing it would mean calling ``eval`` on a string that
++    was never intended to be Python code:
++
++    >>> class NotSympifiable(object):
++    ...     def __repr__(self):
++    ...         return 'x.y'
++    >>> sympify(NotSympifiable())
++    Traceback (most recent call last):
++    ...
++    SympifyError: SympifyError: x.y
++
+     Notes
+     =====
+ 
+@@ -339,6 +352,27 @@ def sympify(a, locals=None, convert_xor=True, strict=False, rational=False,
+     if strict:
+         raise SympifyError(a)
+ 
++    if isinstance(a, string_types):
++        from sympy.parsing.sympy_parser import (parse_expr, TokenError,
++                                                standard_transformations)
++        from sympy.parsing.sympy_parser import convert_xor as t_convert_xor
++        from sympy.parsing.sympy_parser import rationalize as t_rationalize
++
++        transformations = standard_transformations
++
++        if rational:
++            transformations += (t_rationalize,)
++        if convert_xor:
++            transformations += (t_convert_xor,)
++
++        try:
++            a = a.replace('\n', '')
++            expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)
++        except (TokenError, SyntaxError) as exc:
++            raise SympifyError('could not parse %r' % a, exc)
++
++        return expr
++
+     if iterable(a):
+         try:
+             return type(a)([sympify(x, locals=locals, convert_xor=convert_xor,
+@@ -359,34 +393,10 @@ def sympify(a, locals=None, convert_xor=True, strict=False, rational=False,
+     # _sympy_ (which is a canonical and robust way to convert
+     # anything to SymPy expression).
+     #
+-    # As a last chance, we try to take "a"'s normal form via unicode()
+-    # and try to parse it. If it fails, then we have no luck and
+-    # return an exception
+-    try:
+-        from .compatibility import unicode
+-        a = unicode(a)
+-    except Exception as exc:
+-        raise SympifyError(a, exc)
+-
+-    from sympy.parsing.sympy_parser import (parse_expr, TokenError,
+-                                            standard_transformations)
+-    from sympy.parsing.sympy_parser import convert_xor as t_convert_xor
+-    from sympy.parsing.sympy_parser import rationalize as t_rationalize
+-
+-    transformations = standard_transformations
+-
+-    if rational:
+-        transformations += (t_rationalize,)
+-    if convert_xor:
+-        transformations += (t_convert_xor,)
+-
+-    try:
+-        a = a.replace('\n', '')
+-        expr = parse_expr(a, local_dict=locals, transformations=transformations, evaluate=evaluate)
+-    except (TokenError, SyntaxError) as exc:
+-        raise SympifyError('could not parse %r' % a, exc)
+-
+-    return expr
++    # We do not attempt to parse the repr of arbitrary objects here: doing
++    # so would mean calling eval() on a string that was never intended to be
++    # Python code, which is both surprising and unsafe.
++    raise SympifyError(a)
+ 
+ 
+ def _sympify(a):
+diff --git a/sympy/core/tests/test_sympify.py b/sympy/core/tests/test_sympify.py
+index 87a0de25fa..01e92bed27 100644
+--- a/sympy/core/tests/test_sympify.py
++++ b/sympy/core/tests/test_sympify.py
+@@ -695,3 +695,25 @@ def test_issue_16759():
+ def test_issue_17811():
+     a = Function('a')
+     assert sympify('a(x)*5', evaluate=False) == Mul(a(x), 5, evaluate=False)
++
++
++def test_issue_18057():
++    class C1:
++        def __repr__(self):
++            return 'x.y'
++
++    class C2:
++        def __repr__(self):
++            return 'x'
++
++    # the repr of an unknown object must not be parsed with eval()
++    raises(SympifyError, lambda: sympify(C1()))
++    raises(SympifyError, lambda: sympify(C2()))
++    raises(SympifyError, lambda: _sympify(C1()))
++
++    # and such objects must not compare equal to sympy objects
++    assert Symbol('x') != C1()
++    assert Symbol('x') != C2()
++    assert (Symbol('x') == C2()) is False
++    assert (Symbol('x') == C1()) is False
++    assert Integer(1) != C2()

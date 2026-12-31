@@ -1,0 +1,12 @@
+{
+  "method": "swebench submit verify, cloning the public assets.repo URL without --logs",
+  "verified_artifact_commit": "240e4b16e753ed5049f901a05821729b7b399294",
+  "submission_tool_commit": "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e",
+  "dataset_revision": "b0dde1093fe417d83b7184254edf8199c1f0dff5",
+  "instances_regraded": 300,
+  "resolved": 216,
+  "matches_entry": true,
+  "model_calls_performed": 0,
+  "container_test_executions_performed": 0,
+  "stdout": "20261020_yuki_deepseek-flash-1017: re-graded 300 instance(s)\nPASS -- the entry matches its artifacts."
+}

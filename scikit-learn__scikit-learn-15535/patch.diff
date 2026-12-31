@@ -1,0 +1,97 @@
+diff --git a/doc/whats_new/v0.22.rst b/doc/whats_new/v0.22.rst
+index 279a8eab0..4cc21d313 100644
+--- a/doc/whats_new/v0.22.rst
++++ b/doc/whats_new/v0.22.rst
+@@ -568,6 +568,13 @@ Changelog
+   precomputed distance matrix contains non-zero diagonal entries.
+   :pr:`12258` by :user:`Stephen Tierney <sjtrny>`.
+ 
++- |Fix| Fix a regression in the clustering metrics
++  (:func:`metrics.adjusted_rand_score`, :func:`metrics.mutual_info_score`,
++  :func:`metrics.homogeneity_score`, etc.) where labels of non-numeric dtype,
++  such as strings or object arrays, were wrongly cast to a numeric dtype.
++  Labels of any dtype are accepted again, as in version 0.21.
++  :issue:`15533` by :user:`Yuki <yuki>`.
++
+ - |Enhancement| Multilabel metrics now supports list of lists as input.
+   :pr:`14865` :user:`Srivatsan Ramesh <srivatsan-ramesh>`,
+   :user:`Herilalaina Rakotoarison <herilalaina>`,
+diff --git a/sklearn/metrics/cluster/_supervised.py b/sklearn/metrics/cluster/_supervised.py
+index 4bddae35c..24f42be29 100644
+--- a/sklearn/metrics/cluster/_supervised.py
++++ b/sklearn/metrics/cluster/_supervised.py
+@@ -37,16 +37,17 @@ def check_clusterings(labels_true, labels_pred):
+     Parameters
+     ----------
+     labels_true : array-like of shape (n_samples,)
+-        The true labels.
++        The true labels. The labels can be of any dtype, e.g. strings or
++        integers: they are not cast to a numeric dtype.
+ 
+     labels_pred : array-like of shape (n_samples,)
+         The predicted labels.
+     """
+     labels_true = check_array(
+-        labels_true, ensure_2d=False, ensure_min_samples=0
++        labels_true, ensure_2d=False, ensure_min_samples=0, dtype=None
+     )
+     labels_pred = check_array(
+-        labels_pred, ensure_2d=False, ensure_min_samples=0
++        labels_pred, ensure_2d=False, ensure_min_samples=0, dtype=None
+     )
+ 
+     # input checks
+diff --git a/sklearn/metrics/cluster/tests/test_supervised.py b/sklearn/metrics/cluster/tests/test_supervised.py
+index d2d2dd6fa..2e303aa16 100644
+--- a/sklearn/metrics/cluster/tests/test_supervised.py
++++ b/sklearn/metrics/cluster/tests/test_supervised.py
+@@ -13,12 +13,13 @@ from sklearn.metrics.cluster import homogeneity_score
+ from sklearn.metrics.cluster import mutual_info_score
+ from sklearn.metrics.cluster import normalized_mutual_info_score
+ from sklearn.metrics.cluster import v_measure_score
+-from sklearn.metrics.cluster._supervised import _generalized_average
++from sklearn.metrics.cluster._supervised import (
++    _generalized_average, check_clusterings)
+ 
+ from sklearn.utils import assert_all_finite
+ from sklearn.utils._testing import (
+         assert_almost_equal, ignore_warnings)
+-from numpy.testing import assert_array_almost_equal
++from numpy.testing import assert_array_almost_equal, assert_array_equal
+ 
+ 
+ score_funcs = [
+@@ -337,3 +338,33 @@ def test_fowlkes_mallows_score_properties():
+     # symmetric and permutation(both together)
+     score_both = fowlkes_mallows_score(labels_b, (labels_a + 2) % 3)
+     assert_almost_equal(score_both, expected)
++
++
++@pytest.mark.parametrize('score_func', score_funcs)
++def test_score_labels_with_arbitrary_dtype(score_func):
++    # Non-numeric label types (e.g. strings or object arrays) should be
++    # accepted without being coerced to a numeric dtype, see issue #15533.
++    labels_true = [0, 0, 1, 1]
++    labels_pred = [0, 1, 0, 1]
++    expected = score_func(labels_true, labels_pred)
++
++    for dtype in (object, str):
++        labels_true_cast = np.asarray(['a', 'a', 'b', 'b'], dtype=dtype)
++        labels_pred_cast = np.asarray(['a', 'b', 'a', 'b'], dtype=dtype)
++        assert score_func(labels_true_cast, labels_pred_cast) == expected
++
++
++def test_check_clusterings_dtype():
++    # check_clusterings should not cast the labels to a numeric dtype
++    labels_true, labels_pred = check_clusterings(
++        np.array(['a', 'b', 'b'], dtype=object),
++        np.array(['x', 'y', 'y'], dtype=object))
++    assert labels_true.dtype == object
++    assert labels_pred.dtype == object
++    assert_array_equal(labels_true, np.array(['a', 'b', 'b'], dtype=object))
++
++
++def test_entropy_with_object_labels():
++    # entropy should handle non-numeric labels
++    labels = np.array(['a', 'a', 'b', 'b'], dtype=object)
++    assert_almost_equal(entropy(labels), np.log(2))

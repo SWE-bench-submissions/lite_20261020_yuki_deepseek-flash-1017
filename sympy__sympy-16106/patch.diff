@@ -1,0 +1,52 @@
+diff --git a/sympy/printing/mathml.py b/sympy/printing/mathml.py
+index 1aa0ee01a..73eb01b70 100644
+--- a/sympy/printing/mathml.py
++++ b/sympy/printing/mathml.py
+@@ -4,7 +4,7 @@
+ 
+ from __future__ import print_function, division
+ 
+-from sympy import sympify, S, Mul
++from sympy import sympify, S, Mul, Tuple
+ from sympy.core.function import _coeff_isneg
+ from sympy.core.compatibility import range, string_types, default_sort_key
+ from sympy.printing.conventions import split_super_sub, requires_partial
+@@ -464,6 +464,19 @@ def _print_Relational(self, e):
+         x.appendChild(self._print(e.rhs))
+         return x
+ 
++    def _print_Indexed(self, e):
++        x = self.dom.createElement('apply')
++        x.appendChild(self.dom.createElement('index'))
++        x.appendChild(self._print(e.base))
++        for index in e.indices:
++            x.appendChild(self._print(index))
++        return x
++
++    def _print_IndexedBase(self, e):
++        x = self.dom.createElement(self.mathml_tag(e))
++        x.appendChild(self._print(e.label))
++        return x
++
+     def _print_list(self, seq):
+         """MathML reference for the <list> element:
+         http://www.w3.org/TR/MathML2/chapter4.html#contm.list"""
+@@ -1017,6 +1030,18 @@ def _print_Basic(self, e):
+         mrow.appendChild(brac)
+         return mrow
+ 
++    def _print_Indexed(self, e):
++        x = self.dom.createElement('msub')
++        x.appendChild(self._print(e.base))
++        if len(e.indices) == 1:
++            x.appendChild(self._print(e.indices[0]))
++            return x
++        x.appendChild(self._print(Tuple(*e.indices)))
++        return x
++
++    def _print_IndexedBase(self, e):
++        return self._print(e.label)
++
+     def _print_Tuple(self, e):
+         mrow = self.dom.createElement('mrow')
+         x = self.dom.createElement('mfenced')

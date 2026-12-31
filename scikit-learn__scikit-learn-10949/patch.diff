@@ -1,0 +1,139 @@
+diff --git a/doc/whats_new/v0.20.rst b/doc/whats_new/v0.20.rst
+index fad5db0e7..3c7971f4d 100644
+--- a/doc/whats_new/v0.20.rst
++++ b/doc/whats_new/v0.20.rst
+@@ -585,6 +585,11 @@ Utils
+   that arrays of bytes/strings will be interpreted as decimal numbers
+   beginning in version 0.22. :issue:`10229` by :user:`Ryan Lee <rtlee9>`
+ 
++- :func:`utils.check_array` and :func:`utils.check_X_y` now honor
++  ``warn_on_dtype`` when the input is a pandas ``DataFrame``, whose column
++  dtypes are stored in ``dtypes`` rather than in a single ``dtype`` attribute.
++  :issue:`10948` by :user:`Yuki`.
++
+ Preprocessing
+ 
+ - Fixed bugs in :class:`preprocessing.LabelEncoder` which would sometimes throw
+diff --git a/sklearn/utils/tests/test_validation.py b/sklearn/utils/tests/test_validation.py
+index 00182fa0a..236d759a7 100644
+--- a/sklearn/utils/tests/test_validation.py
++++ b/sklearn/utils/tests/test_validation.py
+@@ -338,6 +338,51 @@ def test_check_array_pandas_dtype_object_conversion():
+     assert_equal(check_array(X_df, ensure_2d=False).dtype.kind, "f")
+ 
+ 
++def test_check_array_pandas_dtype_warning():
++    # test that warn_on_dtype is honored for pandas DataFrames, whose dtypes
++    # are stored per column instead of in a single `dtype` attribute.
++    pd = pytest.importorskip('pandas')
++    X = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]], dtype=np.object)
++    X_df = pd.DataFrame(X)
++
++    checked = assert_warns_message(
++        DataConversionWarning,
++        "Data with input dtype object was converted to float64.",
++        check_array, X_df, warn_on_dtype=True)
++    assert_equal(checked.dtype, np.float64)
++
++    # the estimator name is included in the warning message
++    assert_warns_message(
++        DataConversionWarning, 'SomeEstimator', check_array, X_df,
++        warn_on_dtype=True, estimator='SomeEstimator')
++
++    # a DataFrame with a column named "dtype" does not hide the warning
++    X_named_df = pd.DataFrame(X, columns=['dtype', 'b', 'c'])
++    assert_warns(DataConversionWarning, check_array, X_named_df,
++                 warn_on_dtype=True)
++
++    # no warning when no conversion is performed
++    X_float_df = pd.DataFrame(X.astype(np.float64))
++    assert_no_warnings(check_array, X_float_df, warn_on_dtype=True)
++    assert_equal(check_array(X_float_df, warn_on_dtype=True).dtype,
++                 np.float64)
++
++    # no warning if warn_on_dtype is not requested
++    assert_no_warnings(check_array, X_df)
++
++    # explicit dtype conversion is also reported
++    assert_warns_message(
++        DataConversionWarning, "Data with input dtype int64 was converted to "
++        "float64.", check_array, pd.DataFrame(X.astype(np.int64)),
++        dtype=np.float64, warn_on_dtype=True)
++
++    # conversion through check_X_y is reported as well
++    checked, _ = assert_warns_message(
++        DataConversionWarning, "Data with input dtype object was converted to "
++        "float64.", check_X_y, X_df, [0, 0, 1], warn_on_dtype=True)
++    assert_equal(checked.dtype, np.float64)
++
++
+ def test_check_array_on_mock_dataframe():
+     arr = np.array([[0.2, 0.7], [0.6, 0.5], [0.4, 0.1], [0.7, 0.2]])
+     mock_df = MockDataFrame(arr)
+diff --git a/sklearn/utils/validation.py b/sklearn/utils/validation.py
+index fe1f7236e..002a38590 100644
+--- a/sklearn/utils/validation.py
++++ b/sklearn/utils/validation.py
+@@ -466,6 +466,22 @@ def check_array(array, accept_sparse=False, accept_large_sparse=True,
+         # not a data type (e.g. a column named dtype in a pandas DataFrame)
+         dtype_orig = None
+ 
++    if dtype_orig is None:
++        if hasattr(array, "dtypes"):
++            # pandas DataFrames do not have a single `dtype` attribute: the
++            # dtype of each column is stored in `dtypes`. Reconstruct the
++            # dtype of the data before the conversion below so that
++            # `warn_on_dtype` can detect a conversion, e.g. from object to
++            # float64.
++            dtype_orig = _get_common_dtype(array.dtypes)
++        elif hasattr(array, "shape"):
++            # other dataframe-like objects do not expose their dtype at all;
++            # fall back to the dtype that their values have.
++            try:
++                dtype_orig = np.asarray(array).dtype
++            except (TypeError, ValueError):
++                dtype_orig = None
++
+     if dtype_numeric:
+         if dtype_orig is not None and dtype_orig.kind == "O":
+             # if input is object, convert to float.
+@@ -584,6 +600,39 @@ def check_array(array, accept_sparse=False, accept_large_sparse=True,
+     return array
+ 
+ 
++def _get_common_dtype(dtypes):
++    """Return the dtype that data with the given column dtypes has.
++
++    This is used to retrieve the dtype of a pandas DataFrame, for which the
++    dtype of each column is stored separately in its `dtypes` attribute.
++
++    Parameters
++    ----------
++    dtypes : iterable of numpy dtypes or dtypes convertible to numpy dtypes
++
++    Returns
++    -------
++    dtype : numpy dtype or None
++        The common dtype of the columns, or None if it cannot be determined.
++    """
++    try:
++        dtypes = [np.dtype(dtype) for dtype in dtypes]
++    except (TypeError, ValueError):
++        return None
++
++    if not dtypes:
++        return None
++
++    if len(set(dtypes)) == 1:
++        return dtypes[0]
++
++    # heterogeneous columns: use the dtype that they are promoted to
++    try:
++        return np.result_type(*dtypes)
++    except (TypeError, ValueError):
++        return None
++
++
+ def _check_large_sparse(X, accept_large_sparse=False):
+     """Raise a ValueError if X has 64bit indices and accept_large_sparse=False
+     """

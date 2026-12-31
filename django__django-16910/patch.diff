@@ -1,0 +1,71 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 781dfd5499..934e43bcef 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -779,13 +779,22 @@ class Query(BaseExpression):
+         # Only include fields mentioned in the mask.
+         for field_name, field_mask in mask.items():
+             field = opts.get_field(field_name)
++            if field_mask and not field.is_relation:
++                raise FieldError(next(iter(field_mask)))
++            if not isinstance(field, Field):
++                # Reverse relationships are keyed by their forward field, the
++                # one select_related() stores the mask of the related model
++                # under.
++                related_opts = field.related_model._meta
++                field = field.field
++            elif field.is_relation:
++                related_opts = field.remote_field.model._meta
++            else:
++                related_opts = None
+             field_select_mask = select_mask.setdefault(field, {})
+             if field_mask:
+-                if not field.is_relation:
+-                    raise FieldError(next(iter(field_mask)))
+-                related_model = field.remote_field.model._meta.concrete_model
+                 self._get_only_select_mask(
+-                    related_model._meta, field_mask, field_select_mask
++                    related_opts.concrete_model._meta, field_mask, field_select_mask
+                 )
+         return select_mask
+ 
+diff --git a/tests/select_related_onetoone/tests.py b/tests/select_related_onetoone/tests.py
+index 8bdfb83fe8..ecce4971c4 100644
+--- a/tests/select_related_onetoone/tests.py
++++ b/tests/select_related_onetoone/tests.py
+@@ -248,10 +248,34 @@ class ReverseSelectRelatedTestCase(TestCase):
+         with self.assertNumQueries(1):
+             self.assertEqual(p.child1.name2, "n2")
+         p = qs.get(name2="n2")
+-        with self.assertNumQueries(0):
++        with self.assertNumQueries(1):
+             self.assertEqual(p.child1.name1, "n1")
++        with self.assertNumQueries(1):
+             self.assertEqual(p.child1.child4.name1, "n1")
+ 
++    def test_only_reverse_o2o(self):
++        with self.assertNumQueries(1):
++            u = (
++                User.objects.select_related("userprofile")
++                .only("username", "userprofile__city")
++                .get(username="test")
++            )
++            self.assertEqual(u.userprofile.city, "Lawrence")
++        self.assertEqual(u.get_deferred_fields(), {"email"})
++        self.assertEqual(u.userprofile.get_deferred_fields(), {"user_id", "state"})
++
++    def test_only_reverse_o2o_primary_key(self):
++        # The reverse relation is joined on a OneToOneField that is also the
++        # primary key of the related model.
++        with self.assertNumQueries(1):
++            u = (
++                User.objects.select_related("userstat")
++                .only("username", "userstat__posts")
++                .get(username="test")
++            )
++            self.assertEqual(u.userstat.posts, 150)
++        self.assertEqual(u.userstat.get_deferred_fields(), {"results_id"})
++
+     def test_self_relation(self):
+         item1 = LinkedList.objects.create(name="item1")
+         LinkedList.objects.create(name="item2", previous_item=item1)

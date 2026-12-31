@@ -1,0 +1,185 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index e75719ee..42affbec 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -44,6 +44,8 @@ Unreleased
+     to set the domain, which modern browsers interpret as an exact match rather than
+     a subdomain match. Warnings about ``localhost`` and IP addresses are also removed.
+     :issue:`5051`
++-   The ``flask routes`` command shows the domain, the subdomain combined with
++    ``SERVER_NAME``, that each route is registered for. :pr:`5063`
+ 
+ 
+ Version 2.2.4
+diff --git a/src/flask/cli.py b/src/flask/cli.py
+index 37a15ff2..1fc4d535 100644
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -9,7 +9,6 @@ import sys
+ import traceback
+ import typing as t
+ from functools import update_wrapper
+-from operator import attrgetter
+ 
+ import click
+ from click.core import ParameterSource
+@@ -22,6 +21,8 @@ from .helpers import get_debug_flag
+ from .helpers import get_load_dotenv
+ 
+ if t.TYPE_CHECKING:
++    from werkzeug.routing import Rule
++
+     from .app import Flask
+ 
+ 
+@@ -989,7 +990,7 @@ def shell_command() -> None:
+ @click.option(
+     "--sort",
+     "-s",
+-    type=click.Choice(("endpoint", "methods", "rule", "match")),
++    type=click.Choice(("endpoint", "methods", "rule", "match", "domain")),
+     default="endpoint",
+     help=(
+         'Method to sort routes by. "match" is the order that Flask will match '
+@@ -1007,31 +1008,61 @@ def routes_command(sort: str, all_methods: bool) -> None:
+         return
+ 
+     ignored_methods = set(() if all_methods else ("HEAD", "OPTIONS"))
++    server_name = current_app.config["SERVER_NAME"]
+ 
+-    if sort in ("endpoint", "rule"):
+-        rules = sorted(rules, key=attrgetter(sort))
+-    elif sort == "methods":
+-        rules = sorted(rules, key=lambda rule: sorted(rule.methods))  # type: ignore
++    def get_domain(rule: Rule) -> str:
++        # The domain a rule responds on is its subdomain, if any, followed by
++        # the configured server name. Without SERVER_NAME the domain is not
++        # known, as requests are matched against any host.
++        if not server_name:
++            return ""
++
++        if rule.subdomain:
++            return f"{rule.subdomain}.{server_name}"
++
++        return server_name
+ 
+-    rule_methods = [
+-        ", ".join(sorted(rule.methods - ignored_methods))  # type: ignore
++    records = [
++        (
++            get_domain(rule),
++            rule,
++            ", ".join(sorted(rule.methods - ignored_methods)),  # type: ignore
++        )
+         for rule in rules
+     ]
+ 
+-    headers = ("Endpoint", "Methods", "Rule")
+-    widths = (
+-        max(len(rule.endpoint) for rule in rules),
+-        max(len(methods) for methods in rule_methods),
+-        max(len(rule.rule) for rule in rules),
++    if sort in ("endpoint", "rule"):
++        records.sort(key=lambda record: getattr(record[1], sort))
++    elif sort == "methods":
++        records.sort(key=lambda record: sorted(record[1].methods))  # type: ignore
++    elif sort == "domain":
++        records.sort(key=lambda record: (record[0], record[1].endpoint))
++
++    if server_name:
++        headers = ("Domain", "Endpoint", "Methods", "Rule")
++        rows = [
++            (domain, rule.endpoint, methods, rule.rule)
++            for domain, rule, methods in records
++        ]
++    else:
++        headers = ("Endpoint", "Methods", "Rule")
++        rows = [
++            (rule.endpoint, methods, rule.rule) for _, rule, methods in records
++        ]
++
++    widths = [
++        max(len(row[index]) for row in (*rows, headers))
++        for index in range(len(headers))
++    ]
++    row_format = "  ".join(
++        f"{{{index}:<{width}}}" for index, width in enumerate(widths)
+     )
+-    widths = [max(len(h), w) for h, w in zip(headers, widths)]
+-    row = "{{0:<{0}}}  {{1:<{1}}}  {{2:<{2}}}".format(*widths)
+ 
+-    click.echo(row.format(*headers).strip())
+-    click.echo(row.format(*("-" * width for width in widths)))
++    click.echo(row_format.format(*headers).strip())
++    click.echo(row_format.format(*("-" * width for width in widths)))
+ 
+-    for rule, methods in zip(rules, rule_methods):
+-        click.echo(row.format(rule.endpoint, methods, rule.rule).rstrip())
++    for values in rows:
++        click.echo(row_format.format(*values).rstrip())
+ 
+ 
+ cli = FlaskGroup(
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 0d9625b1..63440458 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -498,6 +498,58 @@ class TestRoutes:
+         assert result.exit_code == 0
+         assert "No routes were registered." in result.output
+ 
++    def test_no_domain_without_server_name(self, invoke):
++        assert "Domain" not in invoke(["routes"]).output
++
++    def test_domain(self, app, invoke):
++        app.config["SERVER_NAME"] = "example.com"
++
++        @app.route("/admin", subdomain="admin")
++        def admin_home():
++            pass
++
++        output = invoke(["routes"]).output
++        assert "Domain" in output
++        # the app's own domain, and the subdomain of the admin route
++        assert "example.com" in output
++        assert "admin.example.com" in output
++
++    def test_domain_lines(self, app, invoke):
++        app.config["SERVER_NAME"] = "example.com"
++
++        @app.route("/admin", subdomain="admin")
++        def admin_home():
++            pass
++
++        @app.route("/test", subdomain="test")
++        def test_home():
++            pass
++
++        output = invoke(["routes"]).output
++        lines = [line.split() for line in output.splitlines()[2:]]
++        rows = {cells[1]: cells for cells in lines}
++        assert rows["aaa_post"] == ["example.com", "aaa_post", "POST", "/zzz_post"]
++        assert rows["admin_home"][0] == "admin.example.com"
++        assert rows["test_home"][0] == "test.example.com"
++        assert rows["static"][0] == "example.com"
++        yyy = rows["yyy_get_post"]
++        assert yyy[0] == "example.com"
++        assert yyy[1] == "yyy_get_post"
++        assert "GET, POST" in " ".join(yyy[2:])
++        assert yyy[-1] == "/get_post/<int:x>/<int:y>"
++
++    def test_sort_domain(self, app, invoke):
++        app.config["SERVER_NAME"] = "example.com"
++
++        @app.route("/admin", subdomain="admin")
++        def admin_home():
++            pass
++
++        output = invoke(["routes", "-s", "domain"]).output
++        domains = [line.split()[0] for line in output.splitlines()[2:]]
++        assert domains == sorted(domains)
++        assert domains[0] == "admin.example.com"
++
+ 
+ def dotenv_not_available():
+     try:

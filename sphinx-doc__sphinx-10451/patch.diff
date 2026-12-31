@@ -1,0 +1,241 @@
+diff --git a/CHANGES b/CHANGES
+index d42b87440..65a107469 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -37,6 +37,8 @@ Features added
+ Bugs fixed
+ ----------
+ 
++* #10451: autodoc: ``*args`` and ``**kwargs`` are duplicated when
++  ``autodoc_typehints="description"``
+ * #9575: autodoc: The annotation of return value should not be shown when
+   ``autodoc_typehints="description"``
+ * #10456: py domain: ``:meta:`` fields are displayed if docstring contains two
+diff --git a/sphinx/ext/autodoc/typehints.py b/sphinx/ext/autodoc/typehints.py
+index d912cd7d5..49703c257 100644
+--- a/sphinx/ext/autodoc/typehints.py
++++ b/sphinx/ext/autodoc/typehints.py
+@@ -27,7 +27,13 @@ def record_typehints(app: Sphinx, objtype: str, name: str, obj: Any,
+             sig = inspect.signature(obj, type_aliases=app.config.autodoc_type_aliases)
+             for param in sig.parameters.values():
+                 if param.annotation is not param.empty:
+-                    annotation[param.name] = typing.stringify(param.annotation, mode)
++                    if param.kind == inspect.Parameter.VAR_POSITIONAL:
++                        param_name = '*' + param.name
++                    elif param.kind == inspect.Parameter.VAR_KEYWORD:
++                        param_name = '**' + param.name
++                    else:
++                        param_name = param.name
++                    annotation[param_name] = typing.stringify(param.annotation, mode)
+             if sig.return_annotation is not sig.empty:
+                 annotation['return'] = typing.stringify(sig.return_annotation, mode)
+     except (TypeError, ValueError):
+@@ -86,9 +92,14 @@ def insert_field_list(node: Element) -> nodes.field_list:
+     return field_list
+ 
+ 
++def _normalize_param_name(name: str) -> str:
++    """Strip the stars of a star-argument name (ex. ``*args`` -> ``args``)."""
++    return name.lstrip('*')
++
++
+ def modify_field_list(node: nodes.field_list, annotations: Dict[str, str],
+                       suppress_rtype: bool = False) -> None:
+-    arguments: Dict[str, Dict[str, bool]] = {}
++    arguments: Dict[str, Dict[str, Any]] = {}
+     fields = cast(Iterable[nodes.field], node)
+     for field in fields:
+         field_name = field[0].astext()
+@@ -96,18 +107,22 @@ def modify_field_list(node: nodes.field_list, annotations: Dict[str, str],
+         if parts[0] == 'param':
+             if len(parts) == 2:
+                 # :param xxx:
+-                arg = arguments.setdefault(parts[1], {})
++                name = parts[1]
++                arg = arguments.setdefault(_normalize_param_name(name), {})
+                 arg['param'] = True
++                arg.setdefault('name', name)
+             elif len(parts) > 2:
+                 # :param xxx yyy:
+                 name = ' '.join(parts[2:])
+-                arg = arguments.setdefault(name, {})
++                arg = arguments.setdefault(_normalize_param_name(name), {})
+                 arg['param'] = True
+                 arg['type'] = True
++                arg.setdefault('name', name)
+         elif parts[0] == 'type':
+             name = ' '.join(parts[1:])
+-            arg = arguments.setdefault(name, {})
++            arg = arguments.setdefault(_normalize_param_name(name), {})
+             arg['type'] = True
++            arg.setdefault('name', name)
+         elif parts[0] == 'rtype':
+             arguments['return'] = {'type': True}
+ 
+@@ -115,15 +130,16 @@ def modify_field_list(node: nodes.field_list, annotations: Dict[str, str],
+         if name == 'return':
+             continue
+ 
+-        arg = arguments.get(name, {})
++        arg = arguments.get(_normalize_param_name(name), {})
++        display_name = arg.get('name', name)
+         if not arg.get('type'):
+             field = nodes.field()
+-            field += nodes.field_name('', 'type ' + name)
++            field += nodes.field_name('', 'type ' + display_name)
+             field += nodes.field_body('', nodes.paragraph('', annotation))
+             node += field
+         if not arg.get('param'):
+             field = nodes.field()
+-            field += nodes.field_name('', 'param ' + name)
++            field += nodes.field_name('', 'param ' + display_name)
+             field += nodes.field_body('', nodes.paragraph('', ''))
+             node += field
+ 
+@@ -146,21 +162,26 @@ def augment_descriptions_with_types(
+     fields = cast(Iterable[nodes.field], node)
+     has_description = set()  # type: Set[str]
+     has_type = set()  # type: Set[str]
++    names: Dict[str, str] = {}
+     for field in fields:
+         field_name = field[0].astext()
+         parts = re.split(' +', field_name)
+         if parts[0] == 'param':
+             if len(parts) == 2:
+                 # :param xxx:
+-                has_description.add(parts[1])
++                name = parts[1]
++                has_description.add(_normalize_param_name(name))
++                names.setdefault(_normalize_param_name(name), name)
+             elif len(parts) > 2:
+                 # :param xxx yyy:
+                 name = ' '.join(parts[2:])
+-                has_description.add(name)
+-                has_type.add(name)
++                has_description.add(_normalize_param_name(name))
++                has_type.add(_normalize_param_name(name))
++                names.setdefault(_normalize_param_name(name), name)
+         elif parts[0] == 'type':
+             name = ' '.join(parts[1:])
+-            has_type.add(name)
++            has_type.add(_normalize_param_name(name))
++            names.setdefault(_normalize_param_name(name), name)
+         elif parts[0] in ('return', 'returns'):
+             has_description.add('return')
+         elif parts[0] == 'rtype':
+@@ -170,9 +191,11 @@ def augment_descriptions_with_types(
+     for name in annotations:
+         if name in ('return', 'returns'):
+             continue
+-        if name in has_description and name not in has_type:
++        normalized = _normalize_param_name(name)
++        if normalized in has_description and normalized not in has_type:
++            display_name = names.get(normalized, name)
+             field = nodes.field()
+-            field += nodes.field_name('', 'type ' + name)
++            field += nodes.field_name('', 'type ' + display_name)
+             field += nodes.field_body('', nodes.paragraph('', annotations[name]))
+             node += field
+ 
+diff --git a/tests/roots/test-ext-autodoc/target/typehints.py b/tests/roots/test-ext-autodoc/target/typehints.py
+index 6b0d6142c..d04a2e2b8 100644
+--- a/tests/roots/test-ext-autodoc/target/typehints.py
++++ b/tests/roots/test-ext-autodoc/target/typehints.py
+@@ -99,3 +99,15 @@ class _ClassWithDocumentedInit:
+ 
+         :param x: Some integer
+         """
++
++
++class _ClassWithDocumentedInitAndStarArgs:
++    """Class docstring."""
++
++    def __init__(self, x: int, *args: int, **kwargs: int) -> None:
++        """Init docstring.
++
++        :param x: Some integer
++        :param *args: Some integer
++        :param **kwargs: Some integer
++        """
+diff --git a/tests/test_ext_autodoc_configs.py b/tests/test_ext_autodoc_configs.py
+index c075a8e2d..d19c2aec7 100644
+--- a/tests/test_ext_autodoc_configs.py
++++ b/tests/test_ext_autodoc_configs.py
+@@ -1101,6 +1101,77 @@ def test_autodoc_typehints_description_with_documented_init_no_undoc_doc_rtype(a
+             '         **x** (*int*) -- Some integer\n' == context)
+ 
+ 
++@pytest.mark.sphinx('text', testroot='ext-autodoc',
++                    confoverrides={'autodoc_typehints': "description"})
++def test_autodoc_typehints_description_with_documented_init_star_args(app):
++    (app.srcdir / 'index.rst').write_text(
++        '.. autoclass:: target.typehints._ClassWithDocumentedInitAndStarArgs\n'
++        '   :special-members: __init__\n',
++        encoding='utf8'
++    )
++    app.build()
++    context = (app.outdir / 'index.txt').read_text(encoding='utf8')
++    assert ('class target.typehints._ClassWithDocumentedInitAndStarArgs(x, *args, **kwargs)\n'
++            '\n'
++            '   Class docstring.\n'
++            '\n'
++            '   Parameters:\n'
++            '      * **x** (*int*) --\n'
++            '\n'
++            '      * ***args** (*int*) --\n'
++            '\n'
++            '      * ****kwargs** (*int*) --\n'
++            '\n'
++            '   __init__(x, *args, **kwargs)\n'
++            '\n'
++            '      Init docstring.\n'
++            '\n'
++            '      Parameters:\n'
++            '         * **x** (*int*) -- Some integer\n'
++            '\n'
++            '         * ***args** (*int*) --\n'
++            '\n'
++            '           Some integer\n'
++            '\n'
++            '         * ****kwargs** (*int*) --\n'
++            '\n'
++            '           Some integer\n'
++            '\n'
++            '      Return type:\n'
++            '         None\n' == context)
++
++
++@pytest.mark.sphinx('text', testroot='ext-autodoc',
++                    confoverrides={'autodoc_typehints': "description",
++                                   'autodoc_typehints_description_target': 'documented'})
++def test_autodoc_typehints_description_with_documented_init_star_args_no_undoc(app):
++    (app.srcdir / 'index.rst').write_text(
++        '.. autoclass:: target.typehints._ClassWithDocumentedInitAndStarArgs\n'
++        '   :special-members: __init__\n',
++        encoding='utf8'
++    )
++    app.build()
++    context = (app.outdir / 'index.txt').read_text(encoding='utf8')
++    assert ('class target.typehints._ClassWithDocumentedInitAndStarArgs(x, *args, **kwargs)\n'
++            '\n'
++            '   Class docstring.\n'
++            '\n'
++            '   __init__(x, *args, **kwargs)\n'
++            '\n'
++            '      Init docstring.\n'
++            '\n'
++            '      Parameters:\n'
++            '         * **x** (*int*) -- Some integer\n'
++            '\n'
++            '         * ***args** (*int*) --\n'
++            '\n'
++            '           Some integer\n'
++            '\n'
++            '         * ****kwargs** (*int*) --\n'
++            '\n'
++            '           Some integer\n' == context)
++
++
+ @pytest.mark.sphinx('text', testroot='ext-autodoc',
+                     confoverrides={'autodoc_typehints': "description"})
+ def test_autodoc_typehints_description_for_invalid_node(app):

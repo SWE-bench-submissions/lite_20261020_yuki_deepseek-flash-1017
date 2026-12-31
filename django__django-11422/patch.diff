@@ -1,0 +1,45 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index 7ca0d68fae..ad097ba102 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -114,7 +114,15 @@ def iter_modules_and_files(modules, extra_files):
+         # During debugging (with PyDev) the 'typing.io' and 'typing.re' objects
+         # are added to sys.modules, however they are types not modules and so
+         # cause issues here.
+-        if not isinstance(module, ModuleType) or getattr(module, '__spec__', None) is None:
++        if not isinstance(module, ModuleType):
++            continue
++        if module.__name__ == '__main__':
++            # __main__ (usually manage.py) doesn't always have a __spec__ set.
++            # Handle this by falling back to using __file__, resolved below.
++            # See https://bugs.python.org/issue31769
++            sys_file_paths.append(getattr(module, '__file__', None))
++            continue
++        if getattr(module, '__spec__', None) is None:
+             continue
+         spec = module.__spec__
+         # Modules could be loaded from places without a concrete location. If
+diff --git a/tests/utils_tests/test_autoreload.py b/tests/utils_tests/test_autoreload.py
+index 42bcd0a50b..ea4dbc1fc3 100644
+--- a/tests/utils_tests/test_autoreload.py
++++ b/tests/utils_tests/test_autoreload.py
+@@ -72,6 +72,19 @@ class TestIterModulesAndFiles(SimpleTestCase):
+ 
+         self.assertFileFound(filename.absolute())
+ 
++    def test_main_module_without_spec(self):
++        """
++        The __main__ module (manage.py) is watched even when it doesn't have
++        a __spec__ set (see https://bugs.python.org/issue31769).
++        """
++        filename = self.temporary_file('manage.py')
++        filename.touch()
++        main_module = types.ModuleType('__main__')
++        main_module.__file__ = str(filename)
++        self.assertIsNone(main_module.__spec__)
++        with mock.patch.dict(sys.modules, {'__main__': main_module}):
++            self.assertFileFound(filename)
++
+     def test_check_errors(self):
+         """
+         When a file containing an error is imported in a function wrapped by

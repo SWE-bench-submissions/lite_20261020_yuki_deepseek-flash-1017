@@ -1,0 +1,19 @@
+diff --git a/sympy/simplify/radsimp.py b/sympy/simplify/radsimp.py
+index 4609da209c..fdad4ab51d 100644
+--- a/sympy/simplify/radsimp.py
++++ b/sympy/simplify/radsimp.py
+@@ -1075,7 +1075,13 @@ def fraction(expr, exact=False):
+     numer, denom = [], []
+ 
+     for term in Mul.make_args(expr):
+-        if term.is_commutative and (term.is_Pow or isinstance(term, exp)):
++        if term.is_commutative and isinstance(term, Mul):
++            # An unevaluated Mul can contain another unevaluated Mul as an
++            # argument; recurse so that any denominator is not overlooked.
++            n, d = fraction(term, exact=exact)
++            numer.append(n)
++            denom.append(d)
++        elif term.is_commutative and (term.is_Pow or isinstance(term, exp)):
+             b, ex = term.as_base_exp()
+             if ex.is_negative:
+                 if ex is S.NegativeOne:

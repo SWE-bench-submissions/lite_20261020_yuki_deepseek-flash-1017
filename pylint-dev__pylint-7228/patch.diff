@@ -1,0 +1,80 @@
+diff --git a/doc/whatsnew/fragments/7228.bugfix b/doc/whatsnew/fragments/7228.bugfix
+new file mode 100644
+index 00000000..015f262a
+--- /dev/null
++++ b/doc/whatsnew/fragments/7228.bugfix
+@@ -0,0 +1,5 @@
++Fix a crash when a regular expression option, such as ``function-rgx``, contains
++an invalid escape sequence for Python's ``re`` module, for instance ``\p{Han}``.
++A clear error message is now emitted instead of a ``re.error`` traceback.
++
++Closes #7228
+diff --git a/pylint/config/argument.py b/pylint/config/argument.py
+index 3c295151..d946eecd 100644
+--- a/pylint/config/argument.py
++++ b/pylint/config/argument.py
+@@ -99,11 +99,26 @@ def _py_version_transformer(value: str) -> tuple[int, ...]:
+     return version
+ 
+ 
++def _regexp_transformer(value: str) -> Pattern[str]:
++    """Transforms a string to a compiled regex.
++
++    Raise an argument type error if the regex is invalid, for instance because
++    it uses an escape sequence that is not supported by Python's ``re`` module,
++    such as ``\\p{Han}``.
++    """
++    try:
++        return re.compile(value)
++    except re.error as exc:
++        raise argparse.ArgumentTypeError(
++            f"{value} is not a valid regular expression: {exc}"
++        ) from exc
++
++
+ def _regexp_csv_transfomer(value: str) -> Sequence[Pattern[str]]:
+     """Transforms a comma separated list of regular expressions."""
+     patterns: list[Pattern[str]] = []
+     for pattern in _csv_transformer(value):
+-        patterns.append(re.compile(pattern))
++        patterns.append(_regexp_transformer(pattern))
+     return patterns
+ 
+ 
+@@ -112,7 +127,7 @@ def _regexp_paths_csv_transfomer(value: str) -> Sequence[Pattern[str]]:
+     patterns: list[Pattern[str]] = []
+     for pattern in _csv_transformer(value):
+         patterns.append(
+-            re.compile(
++            _regexp_transformer(
+                 str(pathlib.PureWindowsPath(pattern)).replace("\\", "\\\\")
+                 + "|"
+                 + pathlib.PureWindowsPath(pattern).as_posix()
+@@ -130,7 +145,7 @@ _TYPE_TRANSFORMERS: dict[str, Callable[[str], _ArgumentTypes]] = {
+     "non_empty_string": _non_empty_string_transformer,
+     "path": _path_transformer,
+     "py_version": _py_version_transformer,
+-    "regexp": re.compile,
++    "regexp": _regexp_transformer,
+     "regexp_csv": _regexp_csv_transfomer,
+     "regexp_paths_csv": _regexp_paths_csv_transfomer,
+     "string": pylint_utils._unquote,
+diff --git a/tests/config/test_argparse_config.py b/tests/config/test_argparse_config.py
+index 3bad5e8f..3bf546ab 100644
+--- a/tests/config/test_argparse_config.py
++++ b/tests/config/test_argparse_config.py
+@@ -46,6 +46,14 @@ class TestArgparseOptionsProviderMixin:
+             Run([LOGGING_TEST, f"--rcfile={LOGGING_TEST.replace('.py', '.rc')}"])
+         assert ex.value.code == 0
+ 
++    @staticmethod
++    def test_invalid_regex(capsys: pytest.CaptureFixture[str]) -> None:
++        """Check that an invalid regex results in a usage error, not a crash."""
++        with pytest.raises(SystemExit) as ex:
++            Run([EMPTY_MODULE, r"--function-rgx=[\p{Han}a-z_]"])
++        assert ex.value.code == 2
++        assert "is not a valid regular expression" in capsys.readouterr().err
++
+ 
+ class TestDeprecationOptions:
+     @staticmethod

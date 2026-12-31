@@ -1,0 +1,34 @@
+{
+  "scope": "All 300 submitted predictions and the two earlier disk-full Work attempts. Development/smoke runs excluded.",
+  "final_attempts": {
+    "input_tokens": 463412887,
+    "output_tokens": 5537393,
+    "cached_input_tokens": 451694208,
+    "total_tokens": 468950280,
+    "physical_request_count": 8290,
+    "unknown_usage_request_count": 0,
+    "uncached_input_tokens": 11718679,
+    "weighted_input_cache_hit_rate": 0.9747122289242681
+  },
+  "earlier_disk_full_attempts": {
+    "input_tokens": 1793103,
+    "output_tokens": 31065,
+    "cached_input_tokens": 1736832,
+    "total_tokens": 1824168,
+    "physical_request_count": 40,
+    "unknown_usage_request_count": 0,
+    "uncached_input_tokens": 56271,
+    "weighted_input_cache_hit_rate": 0.9686180883083683
+  },
+  "combined": {
+    "input_tokens": 465205990,
+    "output_tokens": 5568458,
+    "cached_input_tokens": 453431040,
+    "total_tokens": 470774448,
+    "physical_request_count": 8330,
+    "unknown_usage_request_count": 0,
+    "uncached_input_tokens": 11774950,
+    "weighted_input_cache_hit_rate": 0.9746887394979588
+  },
+  "per_instance_source": "https://github.com/YuanYeYouTao/Yuki/blob/main/docs/benchmarks/2026-10-20-yuki-flash-1017/swe-bench-lite.tasks.json"
+}

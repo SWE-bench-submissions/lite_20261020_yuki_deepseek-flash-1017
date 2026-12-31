@@ -1,0 +1,158 @@
+diff --git a/django/core/checks/model_checks.py b/django/core/checks/model_checks.py
+index 5c2266ca1d..bb08bba695 100644
+--- a/django/core/checks/model_checks.py
++++ b/django/core/checks/model_checks.py
+@@ -5,6 +5,7 @@ from itertools import chain
+ 
+ from django.apps import apps
+ from django.core.checks import Error, Tags, register
++from django.db import connections, router
+ 
+ 
+ @register(Tags.models)
+@@ -19,7 +20,7 @@ def check_all_models(app_configs=None, **kwargs):
+         models = chain.from_iterable(app_config.get_models() for app_config in app_configs)
+     for model in models:
+         if model._meta.managed and not model._meta.proxy:
+-            db_table_models[model._meta.db_table].append(model._meta.label)
++            db_table_models[model._meta.db_table].append(model)
+         if not inspect.ismethod(model.check):
+             errors.append(
+                 Error(
+@@ -35,12 +36,26 @@ def check_all_models(app_configs=None, **kwargs):
+             indexes[model_index.name].append(model._meta.label)
+         for model_constraint in model._meta.constraints:
+             constraints[model_constraint.name].append(model._meta.label)
+-    for db_table, model_labels in db_table_models.items():
+-        if len(model_labels) != 1:
++    for db_table, table_models in db_table_models.items():
++        if len(table_models) == 1:
++            continue
++        # Models using different databases may share a table name, so only
++        # report models that are allowed to use the same database.
++        clashing_models = []
++        for db in connections:
++            model_labels = [
++                model._meta.label for model in table_models
++                if router.allow_migrate_model(db, model)
++            ]
++            if len(model_labels) > 1:
++                clashing_models.extend(
++                    label for label in model_labels if label not in clashing_models
++                )
++        if clashing_models:
+             errors.append(
+                 Error(
+                     "db_table '%s' is used by multiple models: %s."
+-                    % (db_table, ', '.join(db_table_models[db_table])),
++                    % (db_table, ', '.join(clashing_models)),
+                     obj=db_table,
+                     id='models.E028',
+                 )
+diff --git a/docs/ref/checks.txt b/docs/ref/checks.txt
+index 99f4e1d316..6a61acdd9e 100644
+--- a/docs/ref/checks.txt
++++ b/docs/ref/checks.txt
+@@ -305,7 +305,8 @@ Models
+   ``primary_key=True``.
+ * **models.W027**: ``<database>`` does not support check constraints.
+ * **models.E028**: ``db_table`` ``<db_table>`` is used by multiple models:
+-  ``<model list>``.
++  ``<model list>``. Models routed to different databases are allowed to share
++  a table name.
+ * **models.E029**: index name ``<index>`` is not unique for model ``<model>``.
+ * **models.E030**: index name ``<index>`` is not unique amongst models:
+   ``<model list>``.
+diff --git a/docs/releases/3.0.txt b/docs/releases/3.0.txt
+index ad303ede3e..2c5c66a95e 100644
+--- a/docs/releases/3.0.txt
++++ b/docs/releases/3.0.txt
+@@ -477,6 +477,10 @@ inconsistency.
+ Miscellaneous
+ -------------
+ 
++* The :mod:`system check framework <django.core.checks>` no longer reports an
++  error (``models.E028``) when models from different apps share a table name
++  but are routed to different databases.
++
+ * ``ContentType.__str__()`` now includes the model's ``app_label`` to
+   disambiguate model's with the same name in different apps.
+ 
+diff --git a/tests/check_framework/test_model_checks.py b/tests/check_framework/test_model_checks.py
+index 79177e38f7..4d1a6d6c41 100644
+--- a/tests/check_framework/test_model_checks.py
++++ b/tests/check_framework/test_model_checks.py
+@@ -3,7 +3,7 @@ from django.core.checks import Error
+ from django.db import models
+ from django.test import SimpleTestCase, TestCase, skipUnlessDBFeature
+ from django.test.utils import (
+-    isolate_apps, modify_settings, override_system_checks,
++    isolate_apps, modify_settings, override_settings, override_system_checks,
+ )
+ 
+ 
+@@ -75,6 +75,64 @@ class DuplicateDBTableTests(SimpleTestCase):
+         self.assertEqual(checks.run_checks(app_configs=self.apps.get_app_configs()), [])
+ 
+ 
++class TestRouter:
++    """Routes models whose name starts with 'Other' to the 'other' database."""
++    def allow_migrate(self, db, app_label, model_name=None, **hints):
++        return db == ('other' if model_name.startswith('other') else 'default')
++
++
++@override_settings(DATABASE_ROUTERS=[TestRouter()])
++@isolate_apps('check_framework', attr_name='apps')
++@override_system_checks([checks.model_checks.check_all_models])
++class DuplicateDBTableAcrossDatabasesTests(SimpleTestCase):
++    def test_no_collision_for_models_in_different_databases(self):
++        class Model(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        class OtherModel(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        self.assertEqual(checks.run_checks(app_configs=self.apps.get_app_configs()), [])
++
++    def test_collision_for_models_in_the_same_database(self):
++        class Model1(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        class Model2(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        self.assertEqual(checks.run_checks(app_configs=self.apps.get_app_configs()), [
++            Error(
++                "db_table 'test_table' is used by multiple models: "
++                "check_framework.Model1, check_framework.Model2.",
++                obj='test_table',
++                id='models.E028',
++            )
++        ])
++
++    def test_collision_for_models_in_the_other_database(self):
++        class OtherModel1(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        class OtherModel2(models.Model):
++            class Meta:
++                db_table = 'test_table'
++
++        self.assertEqual(checks.run_checks(app_configs=self.apps.get_app_configs()), [
++            Error(
++                "db_table 'test_table' is used by multiple models: "
++                "check_framework.OtherModel1, check_framework.OtherModel2.",
++                obj='test_table',
++                id='models.E028',
++            )
++        ])
++
++
+ @isolate_apps('check_framework', attr_name='apps')
+ @override_system_checks([checks.model_checks.check_all_models])
+ class IndexNameTests(SimpleTestCase):

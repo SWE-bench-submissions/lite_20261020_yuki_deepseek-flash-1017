@@ -1,0 +1,374 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..455d8ff519 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -6,16 +6,21 @@ import copy
+ import datetime
+ import re
+ import warnings
++from collections import defaultdict
+ from itertools import chain
+ 
+ from django.conf import settings
+ from django.forms.utils import to_current_timezone
+ from django.templatetags.static import static
+ from django.utils import datetime_safe, formats
++from django.utils.datastructures import OrderedSet
+ from django.utils.dates import MONTHS
+ from django.utils.formats import get_format
+ from django.utils.html import format_html, html_safe
+ from django.utils.safestring import mark_safe
++from django.utils.topological_sort import (
++    CyclicDependencyError, stable_topological_sort,
++)
+ from django.utils.translation import gettext_lazy as _
+ 
+ from .renderers import get_default_renderer
+@@ -59,22 +64,18 @@ class Media:
+ 
+     @property
+     def _css(self):
+-        css = self._css_lists[0]
+-        # filter(None, ...) avoids calling merge with empty dicts.
+-        for obj in filter(None, self._css_lists[1:]):
+-            css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
+-                for medium in css.keys() | obj.keys()
+-            }
+-        return css
++        css = {}
++        for obj in self._css_lists:
++            for medium, paths in obj.items():
++                css.setdefault(medium, []).append(paths)
++        return {
++            medium: self.merge(*paths_lists)
++            for medium, paths_lists in css.items()
++        }
+ 
+     @property
+     def _js(self):
+-        js = self._js_lists[0]
+-        # filter(None, ...) avoids calling merge() with empty lists.
+-        for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
+-        return js
++        return self.merge(*self._js_lists)
+ 
+     def render(self):
+         return mark_safe('\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))
+@@ -115,39 +116,37 @@ class Media:
+         raise KeyError('Unknown media type "%s"' % name)
+ 
+     @staticmethod
+-    def merge(list_1, list_2):
++    def merge(*lists):
+         """
+-        Merge two lists while trying to keep the relative order of the elements.
+-        Warn if the lists have the same two elements in a different relative
+-        order.
++        Merge lists while trying to keep the relative order of the elements.
++        Warn if the lists have the same elements in a different relative order.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
+-                    warnings.warn(
+-                        'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+-                        MediaOrderConflictWarning,
+-                    )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        dependency_graph = defaultdict(set)
++        all_items = OrderedSet()
++        for list_ in filter(None, lists):
++            head = list_[0]
++            # The first items depend on nothing but have to be part of the
++            # dependency graph to be included in the result.
++            dependency_graph.setdefault(head, set())
++            for item in list_:
++                all_items.add(item)
++                # No self dependencies
++                if head != item:
++                    dependency_graph[item].add(head)
++                head = item
++        try:
++            return stable_topological_sort(all_items, dependency_graph)
++        except CyclicDependencyError:
++            warnings.warn(
++                'Detected duplicate Media files in an opposite order: {}'.format(
++                    ', '.join(repr(l) for l in lists)
++                ), MediaOrderConflictWarning,
++            )
++            return list(all_items)
+ 
+     def __add__(self, other):
+         combined = Media()
+diff --git a/docs/topics/forms/media.txt b/docs/topics/forms/media.txt
+index 398a4538b1..5926fd29bc 100644
+--- a/docs/topics/forms/media.txt
++++ b/docs/topics/forms/media.txt
+@@ -148,8 +148,8 @@ example above::
+     <link href="http://static.example.com/pretty.css" type="text/css" media="all" rel="stylesheet">
+     <link href="http://static.example.com/fancy.css" type="text/css" media="all" rel="stylesheet">
+     <script type="text/javascript" src="http://static.example.com/animations.js"></script>
+-    <script type="text/javascript" src="http://static.example.com/actions.js"></script>
+     <script type="text/javascript" src="http://static.example.com/whizbang.js"></script>
++    <script type="text/javascript" src="http://static.example.com/actions.js"></script>
+ 
+ The FancyCalendar widget inherits all the assets from its parent
+ widget. If you don't want ``Media`` to be inherited in this way, add
+diff --git a/tests/admin_inlines/tests.py b/tests/admin_inlines/tests.py
+index 0a1ab5acbb..5272d44f35 100644
+--- a/tests/admin_inlines/tests.py
++++ b/tests/admin_inlines/tests.py
+@@ -497,10 +497,10 @@ class TestInlineMedia(TestDataMixin, TestCase):
+             response.context['inline_admin_formsets'][0].media._js,
+             [
+                 'admin/js/vendor/jquery/jquery.min.js',
+-                'admin/js/jquery.init.js',
+-                'admin/js/inlines.min.js',
+                 'my_awesome_inline_scripts.js',
+                 'custom_number.js',
++                'admin/js/jquery.init.js',
++                'admin/js/inlines.min.js',
+             ]
+         )
+         self.assertContains(response, 'my_awesome_inline_scripts.js')
+diff --git a/tests/admin_widgets/test_autocomplete_widget.py b/tests/admin_widgets/test_autocomplete_widget.py
+index cd9d58e347..639b47a194 100644
+--- a/tests/admin_widgets/test_autocomplete_widget.py
++++ b/tests/admin_widgets/test_autocomplete_widget.py
+@@ -112,13 +112,13 @@ class AutocompleteMixinTests(TestCase):
+ 
+     def test_media(self):
+         rel = Album._meta.get_field('band').remote_field
+-        base_files = (
++        base_files = [
+             'admin/js/vendor/jquery/jquery.min.js',
+             'admin/js/vendor/select2/select2.full.min.js',
+             # Language file is inserted here.
+             'admin/js/jquery.init.js',
+             'admin/js/autocomplete.js',
+-        )
++        ]
+         languages = (
+             ('de', 'de'),
+             # Language with code 00 does not exist.
+@@ -133,7 +133,7 @@ class AutocompleteMixinTests(TestCase):
+                 if select_lang:
+                     expected_files = (
+                         base_files[:2] +
+-                        (('admin/js/vendor/select2/i18n/%s.js' % select_lang),) +
++                        ['admin/js/vendor/select2/i18n/%s.js' % select_lang] +
+                         base_files[2:]
+                     )
+                 else:
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 8cb484a15e..a4dd3221ed 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -1,3 +1,5 @@
++import warnings
++
+ from django.forms import CharField, Form, Media, MultiWidget, TextInput
+ from django.template import Context, Template
+ from django.test import SimpleTestCase, override_settings
+@@ -25,8 +27,8 @@ class FormsMediaTestCase(SimpleTestCase):
+         )
+         self.assertEqual(
+             repr(m),
+-            "Media(css={'all': ('path/to/css1', '/path/to/css2')}, "
+-            "js=('/path/to/js1', 'http://media.other.com/path/to/js2', 'https://secure.other.com/path/to/js3'))"
++            "Media(css={'all': ['path/to/css1', '/path/to/css2']}, "
++            "js=['/path/to/js1', 'http://media.other.com/path/to/js2', 'https://secure.other.com/path/to/js3'])"
+         )
+ 
+         class Foo:
+@@ -125,8 +127,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+         # media addition hasn't affected the original objects
+@@ -197,12 +199,12 @@ class FormsMediaTestCase(SimpleTestCase):
+         self.assertEqual(
+             str(w6.media),
+             """<link href="http://media.example.com/static/path/to/css1" type="text/css" media="all" rel="stylesheet">
+-<link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+ <link href="/other/path" type="text/css" media="all" rel="stylesheet">
++<link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
++<script type="text/javascript" src="/other/js"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/other/js"></script>"""
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+     def test_media_inheritance(self):
+@@ -247,8 +249,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+     def test_media_inheritance_from_property(self):
+@@ -322,8 +324,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+     def test_media_inheritance_single_type(self):
+@@ -420,8 +422,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+     def test_form_media(self):
+@@ -462,8 +464,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+         # Form media can be combined to produce a single media definition.
+@@ -477,8 +479,8 @@ class FormsMediaTestCase(SimpleTestCase):
+ <link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+-<script type="text/javascript" src="/path/to/js4"></script>"""
++<script type="text/javascript" src="/path/to/js4"></script>
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+         # Forms can also define media, following the same rules as widgets.
+@@ -495,28 +497,28 @@ class FormsMediaTestCase(SimpleTestCase):
+         self.assertEqual(
+             str(f3.media),
+             """<link href="http://media.example.com/static/path/to/css1" type="text/css" media="all" rel="stylesheet">
++<link href="/some/form/css" type="text/css" media="all" rel="stylesheet">
+ <link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+ <link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+-<link href="/some/form/css" type="text/css" media="all" rel="stylesheet">
+ <script type="text/javascript" src="/path/to/js1"></script>
++<script type="text/javascript" src="/some/form/javascript"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+ <script type="text/javascript" src="/path/to/js4"></script>
+-<script type="text/javascript" src="/some/form/javascript"></script>"""
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+         )
+ 
+         # Media works in templates
+         self.assertEqual(
+             Template("{{ form.media.js }}{{ form.media.css }}").render(Context({'form': f3})),
+             """<script type="text/javascript" src="/path/to/js1"></script>
++<script type="text/javascript" src="/some/form/javascript"></script>
+ <script type="text/javascript" src="http://media.other.com/path/to/js2"></script>
+-<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>
+ <script type="text/javascript" src="/path/to/js4"></script>
+-<script type="text/javascript" src="/some/form/javascript"></script>"""
++<script type="text/javascript" src="https://secure.other.com/path/to/js3"></script>"""
+             """<link href="http://media.example.com/static/path/to/css1" type="text/css" media="all" rel="stylesheet">
++<link href="/some/form/css" type="text/css" media="all" rel="stylesheet">
+ <link href="/path/to/css2" type="text/css" media="all" rel="stylesheet">
+-<link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">
+-<link href="/some/form/css" type="text/css" media="all" rel="stylesheet">"""
++<link href="/path/to/css3" type="text/css" media="all" rel="stylesheet">"""
+         )
+ 
+     def test_html_safe(self):
+@@ -526,19 +528,21 @@ class FormsMediaTestCase(SimpleTestCase):
+ 
+     def test_merge(self):
+         test_values = (
+-            (([1, 2], [3, 4]), [1, 2, 3, 4]),
++            (([1, 2], [3, 4]), [1, 3, 2, 4]),
+             (([1, 2], [2, 3]), [1, 2, 3]),
+             (([2, 3], [1, 2]), [1, 2, 3]),
+             (([1, 3], [2, 3]), [1, 2, 3]),
+             (([1, 2], [1, 3]), [1, 2, 3]),
+             (([1, 2], [3, 2]), [1, 3, 2]),
++            (([1, 2], [3, 4], [5, 6]), [1, 3, 5, 2, 4, 6]),
++            (([1, 2], [3, 4], [2, 3]), [1, 2, 3, 4]),
+         )
+-        for (list1, list2), expected in test_values:
+-            with self.subTest(list1=list1, list2=list2):
+-                self.assertEqual(Media.merge(list1, list2), expected)
++        for lists, expected in test_values:
++            with self.subTest(lists=lists):
++                self.assertEqual(Media.merge(*lists), expected)
+ 
+     def test_merge_warning(self):
+-        msg = 'Detected duplicate Media files in an opposite order:\n1\n2'
++        msg = 'Detected duplicate Media files in an opposite order: [1, 2], [2, 1]'
+         with self.assertWarnsMessage(RuntimeWarning, msg):
+             self.assertEqual(Media.merge([1, 2], [2, 1]), [1, 2])
+ 
+@@ -558,6 +562,24 @@ class FormsMediaTestCase(SimpleTestCase):
+         merged = form_media + inline_media
+         self.assertEqual(merged._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js'])
+ 
++    def test_merge_js_three_way_ordering(self):
++        """
++        Merging three or more media objects resolves the relative order of
++        dependent files instead of warning about a spurious conflict (#30153).
++        """
++        media_1 = Media(js=['color-picker.js'])
++        media_2 = Media(js=['text-editor.js'])
++        media_3 = Media(js=[
++            'text-editor.js', 'text-editor-extras.js', 'color-picker.js',
++        ])
++        with warnings.catch_warnings():
++            warnings.simplefilter('error')
++            merged = media_1 + media_2 + media_3
++            self.assertEqual(
++                merged._js,
++                ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'],
++            )
++
+     def test_merge_css_three_way(self):
+         widget1 = Media(css={'screen': ['a.css']})
+         widget2 = Media(css={'screen': ['b.css']})

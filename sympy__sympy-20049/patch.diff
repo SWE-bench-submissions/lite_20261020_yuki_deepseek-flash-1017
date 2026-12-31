@@ -1,0 +1,246 @@
+diff --git a/sympy/physics/vector/point.py b/sympy/physics/vector/point.py
+index d4e3cfcc90..af476e3524 100644
+--- a/sympy/physics/vector/point.py
++++ b/sympy/physics/vector/point.py
+@@ -238,15 +238,29 @@ def acc(self, frame):
+         >>> p1.acc(N)
+         10*N.x
+ 
++        If the acceleration is not defined it will be calculated from the
++        velocity of the point in the frame, which is only possible if the
++        velocity can be determined:
++
++        >>> from sympy.physics.vector import Point, ReferenceFrame
++        >>> from sympy.physics.vector import dynamicsymbols
++        >>> from sympy.physics.vector import init_vprinting
++        >>> init_vprinting(pretty_print=False)
++        >>> q = dynamicsymbols('q')
++        >>> A = ReferenceFrame('A')
++        >>> P = Point('P')
++        >>> Q = P.locatenew('Q', q * A.y)
++        >>> Q.acc(A)
++        q''*A.y
++
+         """
+ 
+         _check_frame(frame)
+-        if not (frame in self._acc_dict):
+-            if self._vel_dict[frame] != 0:
+-                return (self._vel_dict[frame]).dt(frame)
+-            else:
+-                return Vector(0)
+-        return self._acc_dict[frame]
++        if frame in self._acc_dict:
++            return self._acc_dict[frame]
++        # The acceleration is the time derivative of the velocity in the frame
++        # if the acceleration has not been explicitly defined.
++        return self.vel(frame).dt(frame)
+ 
+     def locatenew(self, name, value):
+         """Creates a new point with a position defined from this point.
+@@ -496,6 +510,60 @@ def v2pt_theory(self, otherpoint, outframe, fixedframe):
+         self.set_vel(outframe, v + (omega ^ dist))
+         return self.vel(outframe)
+ 
++    def _vel_from_other_points(self, frame):
++        """Attempts to calculate the velocity of this point in the provided
++        frame from the velocities of other points and the relative positions
++        between the points.
++
++        A point's velocity in a frame can be found from the velocity of any
++        other point in that same frame if the position of this point relative
++        to the other point is known:
++
++        ^N v^P = ^N v^O + ^N d/dt(r^OP)
++
++        The other points are searched in a breadth first manner through the
++        position graph so that the shortest known path is used. ``None`` is
++        returned if the velocity cannot be calculated.
++
++        """
++        # The queue holds pairs of a point and the velocity of that point
++        # relative to this point, i.e. the time derivative in ``frame`` of the
++        # position vector from the point to this point.
++        visited = [self]
++        queue = [(self, Vector(0))]
++        while queue:
++            point, rel_vel = queue.pop(0)
++            if frame in point._vel_dict:
++                # ^N v^self = ^N v^point + ^N d/dt(r^{self point})
++                return point._vel_dict[frame] - rel_vel
++            for other in point._pos_dict:
++                if other in visited:
++                    continue
++                visited.append(other)
++                # ^N v^self - ^N v^other = ^N v^self - ^N v^point
++                #   + ^N d/dt(r^{point other})
++                queue.append((other, rel_vel -
++                              point._pos_dict[other].dt(frame)))
++        return None
++
++    def _any_velocity_known(self):
++        """Returns ``True`` if the velocity of this point or of any point
++        connected to it by a relative position is defined in at least one
++        frame.
++
++        """
++        visited = [self]
++        queue = [self]
++        while queue:
++            point = queue.pop(0)
++            if point._vel_dict:
++                return True
++            for other in point._pos_dict:
++                if other not in visited:
++                    visited.append(other)
++                    queue.append(other)
++        return False
++
+     def vel(self, frame):
+         """The velocity Vector of this Point in the ReferenceFrame.
+ 
+@@ -515,13 +583,60 @@ def vel(self, frame):
+         >>> p1.vel(N)
+         10*N.x
+ 
++        Velocities will be automatically calculated if possible, otherwise a
++        ``ValueError`` will be returned. The velocity of a point can be
++        calculated if the velocity of another point in the same frame and the
++        relative position of the two points are known:
++
++        >>> from sympy.physics.vector import Point, ReferenceFrame
++        >>> from sympy.physics.vector import dynamicsymbols
++        >>> from sympy.physics.vector import init_vprinting
++        >>> init_vprinting(pretty_print=False)
++        >>> q = dynamicsymbols('q')
++        >>> N = ReferenceFrame('N')
++        >>> P = Point('P')
++        >>> P.set_vel(N, 10 * N.x)
++        >>> Q = P.locatenew('Q', q * N.y)
++        >>> Q.vel(N)
++        10*N.x + q'*N.y
++
++        If no velocity is known at all, then the velocity of this point
++        relative to the point that it is located from is returned, i.e. the
++        time derivative of the position vector in the frame is taken and the
++        other point is assumed to be stationary in the frame:
++
++        >>> from sympy.physics.vector import Point, ReferenceFrame
++        >>> from sympy.physics.vector import dynamicsymbols
++        >>> from sympy.physics.vector import init_vprinting
++        >>> init_vprinting(pretty_print=False)
++        >>> q = dynamicsymbols('q')
++        >>> A = ReferenceFrame('A')
++        >>> P = Point('P')
++        >>> Q = P.locatenew('Q', q * A.x + 2 * q * A.y)
++        >>> Q.vel(A)
++        q'*A.x + 2*q'*A.y
++
+         """
+ 
+         _check_frame(frame)
+-        if not (frame in self._vel_dict):
+-            raise ValueError('Velocity of point ' + self.name + ' has not been'
+-                             ' defined in ReferenceFrame ' + frame.name)
+-        return self._vel_dict[frame]
++        if frame in self._vel_dict:
++            return self._vel_dict[frame]
++
++        vel = self._vel_from_other_points(frame)
++        if vel is not None:
++            return vel
++
++        # No velocity of any point is known in this frame. If no velocity is
++        # known at all for the points connected to this point, the velocity is
++        # calculated by differentiating the position vector relative to the
++        # point this point is located from, i.e. that point is taken to be
++        # stationary in the frame.
++        if self._pos_dict and not self._any_velocity_known():
++            other = next(iter(self._pos_dict))
++            return self._pos_dict[other].dt(frame)
++
++        raise ValueError('Velocity of point ' + self.name + ' has not been'
++                         ' defined in ReferenceFrame ' + frame.name)
+ 
+     def partial_velocity(self, frame, *gen_speeds):
+         """Returns the partial velocities of the linear velocity vector of this
+diff --git a/sympy/physics/vector/tests/test_point.py b/sympy/physics/vector/tests/test_point.py
+index 052b5c3af7..2fd07b956f 100644
+--- a/sympy/physics/vector/tests/test_point.py
++++ b/sympy/physics/vector/tests/test_point.py
+@@ -126,3 +126,75 @@ def test_point_partial_velocity():
+     assert p.partial_velocity(N, u1) == A.x
+     assert p.partial_velocity(N, u1, u2) == (A.x, N.y)
+     raises(ValueError, lambda: p.partial_velocity(A, u1))
++
++
++def test_point_vel_auto():
++    q = dynamicsymbols('q')
++    N = ReferenceFrame('N')
++    A = N.orientnew('A', 'Axis', [q, N.z])
++
++    # velocity calculated from the velocity of another point and the relative
++    # position of the two points
++    P = Point('P')
++    P.set_vel(N, 10 * N.x)
++    Q = P.locatenew('Q', 10 * A.x)
++    assert Q.vel(N) == 10 * N.x + (10 * A.x).dt(N)
++
++    # velocity calculated through a chain of points
++    R = Q.locatenew('R', q * N.y)
++    assert R.vel(N) == Q.vel(N) + (q * N.y).dt(N)
++    assert R.vel(N) == 10 * N.x + (10 * A.x).dt(N) + (q * N.y).dt(N)
++
++    # velocity may be calculated in any frame for which a velocity of another
++    # point is known
++    O = Point('O')
++    O.set_vel(N, 10 * N.x)
++    O.set_vel(A, q * A.y)
++    S = O.locatenew('S', q * A.x)
++    assert S.vel(N) == 10 * N.x + (q * A.x).dt(N)
++    assert S.vel(A) == q * A.y + (q * A.x).dt(A)
++
++    # if no velocity is known in the frame the time derivative of the relative
++    # position is used
++    P2 = Point('P2')
++    r = q * A.x + 2 * q * A.y
++    Q2 = P2.locatenew('Q2', r)
++    assert Q2.vel(A) == r.dt(A)
++    assert Q2.pos_from(P2).dt(A) == Q2.vel(A)
++
++    # if a velocity is known somewhere in the connected points the relative
++    # position alone is not used, because the other point may be moving
++    P3 = Point('P3')
++    P3.set_vel(A, q * A.x)
++    Q3 = P3.locatenew('Q3', q * N.y)
++    assert Q3.vel(A) == q * A.x + (q * N.y).dt(A)
++    raises(ValueError, lambda: Q3.vel(N))
++
++    # velocity cannot be calculated for a point that has no position or
++    # velocity information
++    Z = Point('Z')
++    raises(ValueError, lambda: Z.vel(N))
++
++
++def test_point_acc_auto():
++    q = dynamicsymbols('q')
++    N = ReferenceFrame('N')
++    A = N.orientnew('A', 'Axis', [q, N.z])
++
++    # acceleration is the time derivative of the velocity
++    P = Point('P')
++    P.set_vel(N, 10 * N.x)
++    Q = P.locatenew('Q', q * A.x)
++    assert Q.acc(N) == Q.vel(N).dt(N)
++
++    # acceleration calculated from a relative position
++    P2 = Point('P2')
++    Q2 = P2.locatenew('Q2', q * A.x)
++    assert Q2.acc(A) == (q * A.x).dt(A).dt(A)
++
++    # an explicitly set acceleration is always returned
++    Q2.set_acc(A, 5 * A.y)
++    assert Q2.acc(A) == 5 * A.y
++
++    Z = Point('Z')
++    raises(ValueError, lambda: Z.acc(N))

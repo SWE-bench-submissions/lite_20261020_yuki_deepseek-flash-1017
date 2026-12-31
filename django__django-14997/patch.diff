@@ -1,0 +1,48 @@
+diff --git a/django/db/backends/ddl_references.py b/django/db/backends/ddl_references.py
+index c06386a2fa..f798fd648b 100644
+--- a/django/db/backends/ddl_references.py
++++ b/django/db/backends/ddl_references.py
+@@ -212,11 +212,7 @@ class Expressions(TableColumns):
+     def rename_table_references(self, old_table, new_table):
+         if self.table != old_table:
+             return
+-        expressions = deepcopy(self.expressions)
+-        self.columns = []
+-        for col in self.compiler.query._gen_cols([expressions]):
+-            col.alias = new_table
+-        self.expressions = expressions
++        self.expressions = self.expressions.relabeled_clone({old_table: new_table})
+         super().rename_table_references(old_table, new_table)
+ 
+     def rename_column_references(self, table, old_column, new_column):
+diff --git a/tests/schema/tests.py b/tests/schema/tests.py
+index b8ad08239b..90fda7a942 100644
+--- a/tests/schema/tests.py
++++ b/tests/schema/tests.py
+@@ -2283,6 +2283,26 @@ class SchemaTests(TransactionTestCase):
+             editor.remove_constraint(BookWithSlug, constraint)
+         self.assertNotIn(constraint.name, self.get_constraints(table))
+ 
++    @skipUnlessDBFeature('supports_expression_indexes')
++    def test_func_unique_constraint_alter_field(self):
++        constraint = UniqueConstraint(
++            F('name'), F('height'), name='func_name_height_uq',
++        )
++        Author._meta.constraints = [constraint]
++        try:
++            with connection.schema_editor() as editor:
++                editor.create_model(Author)
++            old_field = Author._meta.get_field('name')
++            new_field = CharField(max_length=100)
++            new_field.model = Author
++            new_field.set_attributes_from_name('name')
++            with connection.schema_editor() as editor:
++                editor.alter_field(Author, old_field, new_field)
++            constraints = self.get_constraints(Author._meta.db_table)
++            self.assertIs(constraints[constraint.name]['unique'], True)
++        finally:
++            Author._meta.constraints = []
++
+     @skipUnlessDBFeature('supports_expression_indexes')
+     def test_unique_constraint_field_and_expression(self):
+         with connection.schema_editor() as editor:

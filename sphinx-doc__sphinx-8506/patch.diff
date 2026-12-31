@@ -1,0 +1,106 @@
+diff --git a/CHANGES b/CHANGES
+index 2aea31967..18a33b464 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -70,6 +70,10 @@ Bugs fixed
+ * #8131: linkcheck: Use GET when HEAD requests cause Too Many Redirects, to
+   accommodate infinite redirect loops on HEAD
+ * #8437: Makefile: ``make clean`` with empty BUILDDIR is dangerous
++* #8506: std domain: The :rst:dir:`option` directive no longer warns for the
++  signatures that do not match the expected format; it accepts any signature
++  because not all of the programs and the operating systems have an option
++  syntax like the expected format
+ 
+ Testing
+ --------
+diff --git a/doc/usage/restructuredtext/domains.rst b/doc/usage/restructuredtext/domains.rst
+index f3754ab7c..8fd6ea18f 100644
+--- a/doc/usage/restructuredtext/domains.rst
++++ b/doc/usage/restructuredtext/domains.rst
+@@ -1561,6 +1561,15 @@ There is a set of directives allowing documenting command-line programs:
+    referenceable by :rst:role:`option` (in the example case, you'd use something
+    like ``:option:`dest_dir```, ``:option:`-m```, or ``:option:`--module```).
+ 
++   The signature is not restricted to the format described above.  Any string
++   is accepted as a signature because not all of the programs and the
++   operating systems use the same option syntax.  For example, the following
++   is also allowed::
++
++      .. option:: [enable=]PATTERN
++
++         Immediately enable events matching *PATTERN*.
++
+    ``cmdoption`` directive is a deprecated alias for the ``option`` directive.
+ 
+ .. rst:directive:: .. envvar:: name
+diff --git a/sphinx/domains/std.py b/sphinx/domains/std.py
+index c87217c56..2d9c960a8 100644
+--- a/sphinx/domains/std.py
++++ b/sphinx/domains/std.py
+@@ -189,14 +189,16 @@ class Cmdoption(ObjectDescription):
+         firstname = ''
+         for potential_option in sig.split(', '):
+             potential_option = potential_option.strip()
+-            m = option_desc_re.match(potential_option)
+-            if not m:
+-                logger.warning(__('Malformed option description %r, should '
+-                                  'look like "opt", "-opt args", "--opt args", '
+-                                  '"/opt args" or "+opt args"'), potential_option,
+-                               location=signode)
++            if not potential_option:
+                 continue
+-            optname, args = m.groups()
++            m = option_desc_re.match(potential_option)
++            if m:
++                optname, args = m.groups()
++            else:
++                # The option description does not match the expected format.
++                # Accept it as is because not all programs and operating
++                # systems have an option syntax that matches the format.
++                optname, args = potential_option, ''
+             if count:
+                 signode += addnodes.desc_addname(', ', ', ')
+             signode += addnodes.desc_name(optname, optname)
+diff --git a/tests/test_domain_std.py b/tests/test_domain_std.py
+index 7ee1d6c07..b0e2a3ad3 100644
+--- a/tests/test_domain_std.py
++++ b/tests/test_domain_std.py
+@@ -327,6 +327,38 @@ def test_multiple_cmdoptions(app):
+     assert domain.progoptions[('cmd', '--output')] == ('index', 'cmdoption-cmd-o')
+ 
+ 
++def test_cmdoption_with_free_form_signature(app, warning):
++    # the option directive accepts any signature, even if it does not look
++    # like the usual option syntax (refs: #8506)
++    text = (".. program:: cmd\n"
++            "\n"
++            ".. option:: [enable=]PATTERN\n")
++    domain = app.env.get_domain('std')
++    doctree = restructuredtext.parse(app, text)
++    assert_node(doctree, (addnodes.index,
++                          [desc, ([desc_signature, ([desc_name, "[enable=]PATTERN"],
++                                                    [desc_addname, ()])],
++                                  [desc_content, ()])]))
++    assert_node(doctree[0], addnodes.index,
++                entries=[('pair', 'cmd command line option; [enable=]PATTERN',
++                          'cmdoption-cmd-arg-enable-PATTERN', '', None)])
++    assert ('cmd', '[enable=]PATTERN') in domain.progoptions
++    assert 'Malformed option description' not in warning.getvalue()
++
++
++def test_cmdoption_with_bracket(app):
++    text = (".. program:: cmd\n"
++            "\n"
++            ".. option:: -j[=N]\n")
++    domain = app.env.get_domain('std')
++    doctree = restructuredtext.parse(app, text)
++    assert_node(doctree, (addnodes.index,
++                          [desc, ([desc_signature, ([desc_name, "-j"],
++                                                    [desc_addname, "[=N]"])],
++                                  [desc_content, ()])]))
++    assert ('cmd', '-j') in domain.progoptions
++
++
+ @pytest.mark.skipif(docutils.__version_info__ < (0, 13),
+                     reason='docutils-0.13 or above is required')
+ @pytest.mark.sphinx(testroot='productionlist')

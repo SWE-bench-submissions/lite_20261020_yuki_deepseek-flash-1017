@@ -1,0 +1,58 @@
+diff --git a/django/contrib/syndication/views.py b/django/contrib/syndication/views.py
+index 68ffb0bfe0..df97103318 100644
+--- a/django/contrib/syndication/views.py
++++ b/django/contrib/syndication/views.py
+@@ -212,6 +212,7 @@ class Feed:
+                 author_name=author_name,
+                 author_email=author_email,
+                 author_link=author_link,
++                comments=self._get_dynamic_attr('item_comments', item),
+                 categories=self._get_dynamic_attr('item_categories', item),
+                 item_copyright=self._get_dynamic_attr('item_copyright', item),
+                 **self.item_extra_kwargs(item)
+diff --git a/docs/ref/contrib/syndication.txt b/docs/ref/contrib/syndication.txt
+index 13aa944e8a..0c54f1d5d8 100644
+--- a/docs/ref/contrib/syndication.txt
++++ b/docs/ref/contrib/syndication.txt
+@@ -302,6 +302,17 @@ enclosure per item, the ``item_enclosure_url``, ``item_enclosure_length``, and
+ ``item_enclosure_mime_type`` hooks. See the ``ExampleFeed`` class below for
+ usage examples.
+ 
++Comments
++--------
++
++To specify the URL of a page for comments relating to each item, use the
++``item_comments`` hook. It should return the URL of the comments page for the
++item, e.g.::
++
++    class MyFeed(Feed):
++        def item_comments(self, item):
++            return item.get_comments_url()
++
+ Language
+ --------
+ 
+@@ -889,6 +900,23 @@ This example illustrates all possible attributes and methods for a
+ 
+         item_copyright = 'Copyright (c) 2007, Sally Smith' # Hard-coded copyright notice.
+ 
++        # ITEM COMMENTS -- One of the following three is optional. The
++        # framework looks for them in this order. This hook should return a
++        # string specifying the URL to a page for commenting on the item.
++
++        def item_comments(self, obj):
++            """
++            Takes an item, as returned by items(), and returns the item's
++            comments URL as a normal Python string.
++            """
++
++        def item_comments(self):
++            """
++            Returns the comments URL for every item in the feed.
++            """
++
++        item_comments = 'http://www.example.com/comments/1/' # Hard-coded comments URL.
++
+ 
+ The low-level framework
+ =======================

@@ -1,0 +1,69 @@
+diff --git a/astropy/modeling/separable.py b/astropy/modeling/separable.py
+index a308e2729..45bea3608 100644
+--- a/astropy/modeling/separable.py
++++ b/astropy/modeling/separable.py
+@@ -242,7 +242,7 @@ def _cstack(left, right):
+         cright = _coord_matrix(right, 'right', noutp)
+     else:
+         cright = np.zeros((noutp, right.shape[1]))
+-        cright[-right.shape[0]:, -right.shape[1]:] = 1
++        cright[-right.shape[0]:, -right.shape[1]:] = right
+ 
+     return np.hstack([cleft, cright])
+ 
+diff --git a/astropy/modeling/tests/test_separable.py b/astropy/modeling/tests/test_separable.py
+index 8dfe5c862..bc007ba2c 100644
+--- a/astropy/modeling/tests/test_separable.py
++++ b/astropy/modeling/tests/test_separable.py
+@@ -148,3 +148,42 @@ def test_custom_model_separable():
+ 
+     assert not model_c().separable
+     assert np.all(separability_matrix(model_c()) == [True, True])
++
++
++def test_separable_nested_compound_model():
++    """Regression test for nested compound models, see #12907."""
++    cm = models.Linear1D(10) & models.Linear1D(5)
++    assert_allclose(separability_matrix(cm),
++                    np.array([[True, False], [False, True]]))
++
++    # The same model written in a flat and in a nested way must give the
++    # same separability matrix.
++    flat = models.Pix2Sky_TAN() & models.Linear1D(10) & models.Linear1D(5)
++    nested = models.Pix2Sky_TAN() & cm
++    expected = np.array([[True, True, False, False],
++                         [True, True, False, False],
++                         [False, False, True, False],
++                         [False, False, False, True]])
++    assert_allclose(separability_matrix(flat), expected)
++    assert_allclose(separability_matrix(nested), expected)
++    assert_allclose(is_separable(nested),
++                    np.array([False, False, True, True]))
++
++    # Nesting on the "left" side of the "&" operator.
++    nested_left = cm & models.Pix2Sky_TAN()
++    assert_allclose(separability_matrix(nested_left),
++                    np.array([[True, False, False, False],
++                              [False, True, False, False],
++                              [False, False, True, True],
++                              [False, False, True, True]]))
++
++    # Deeply nested compound models.
++    inner = models.Shift(1) & models.Scale(2)
++    outer = (inner & models.Shift(3)) & (models.Scale(4) & inner)
++    assert_allclose(separability_matrix(outer),
++                    np.array([[True, False, False, False, False, False],
++                              [False, True, False, False, False, False],
++                              [False, False, True, False, False, False],
++                              [False, False, False, True, False, False],
++                              [False, False, False, False, True, False],
++                              [False, False, False, False, False, True]]))
+diff --git a/docs/changes/modeling/12907.bugfix.rst b/docs/changes/modeling/12907.bugfix.rst
+new file mode 100644
+index 000000000..ef76aab14
+--- /dev/null
++++ b/docs/changes/modeling/12907.bugfix.rst
+@@ -0,0 +1,3 @@
++Fixed ``astropy.modeling.separable.separability_matrix`` returning incorrect
++results for compound models nested as the right operand of the ``&`` operator,
++e.g. ``Pix2Sky_TAN() & (Linear1D(10) & Linear1D(5))``.

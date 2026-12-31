@@ -1,0 +1,83 @@
+diff --git a/CHANGES b/CHANGES
+index bc9dfa335..3875d60f7 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -72,6 +72,9 @@ Bugs fixed
+ * #8683: :confval:`html_last_updated_fmt` generates wrong time zone for %Z
+ * #1112: ``download`` role creates duplicated copies when relative path is
+   specified
++* #8721: viewcode: module pages are created for epub even if
++  :confval:`viewcode_enable_epub` is ``False`` when building with multiple
++  builders (ex. ``make html epub``)
+ 
+ Testing
+ --------
+diff --git a/sphinx/ext/viewcode.py b/sphinx/ext/viewcode.py
+index a7d52a91c..188b3d735 100644
+--- a/sphinx/ext/viewcode.py
++++ b/sphinx/ext/viewcode.py
+@@ -54,10 +54,6 @@ def doctree_read(app: Sphinx, doctree: Node) -> None:
+     env = app.builder.env
+     if not hasattr(env, '_viewcode_modules'):
+         env._viewcode_modules = {}  # type: ignore
+-    if app.builder.name == "singlehtml":
+-        return
+-    if app.builder.name.startswith("epub") and not env.config.viewcode_enable_epub:
+-        return
+ 
+     def has_tag(modname: str, fullname: str, docname: str, refname: str) -> bool:
+         entry = env._viewcode_modules.get(modname, None)  # type: ignore
+@@ -182,6 +178,13 @@ def collect_pages(app: Sphinx) -> Generator[Tuple[str, Dict[str, Any], str], Non
+     env = app.builder.env
+     if not hasattr(env, '_viewcode_modules'):
+         return
++
++    if app.builder.name == "singlehtml":
++        return
++
++    if app.builder.name.startswith("epub") and not env.config.viewcode_enable_epub:
++        return
++
+     highlighter = app.builder.highlighter  # type: ignore
+     urito = app.builder.get_relative_uri
+ 
+diff --git a/tests/test_ext_viewcode.py b/tests/test_ext_viewcode.py
+index 79864095b..98ce8ad63 100644
+--- a/tests/test_ext_viewcode.py
++++ b/tests/test_ext_viewcode.py
+@@ -9,9 +9,12 @@
+ """
+ 
+ import re
++from io import StringIO
+ 
+ import pytest
+ 
++from sphinx.testing.util import SphinxTestApp
++
+ 
+ @pytest.mark.sphinx(testroot='ext-viewcode')
+ def test_viewcode(app, status, warning):
+@@ -49,6 +52,22 @@ def test_viewcode(app, status, warning):
+             '<span>    &quot;&quot;&quot;</span></div>\n') in result
+ 
+ 
++@pytest.mark.sphinx(testroot='ext-viewcode')
++def test_viewcode_epub_disabled(app, status, warning):
++    app.builder.build_all()
++    assert (app.outdir / '_modules').exists()
++
++    # build epub with the same doctree cache (like "make html epub");
++    # no module pages should be generated because viewcode_enable_epub is False
++    epub_app = SphinxTestApp(buildername='epub', srcdir=app.srcdir,
++                             status=StringIO(), warning=StringIO())
++    try:
++        epub_app.build()
++        assert not (epub_app.outdir / '_modules').exists()
++    finally:
++        epub_app.cleanup()
++
++
+ @pytest.mark.sphinx(testroot='ext-viewcode', tags=['test_linkcode'])
+ def test_linkcode(app, status, warning):
+     app.builder.build(['objects'])

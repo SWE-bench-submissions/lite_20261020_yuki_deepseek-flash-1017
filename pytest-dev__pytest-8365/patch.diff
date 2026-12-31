@@ -1,0 +1,48 @@
+diff --git a/changelog/8363.bugfix.rst b/changelog/8363.bugfix.rst
+new file mode 100644
+index 000000000..c6810ec31
+--- /dev/null
++++ b/changelog/8363.bugfix.rst
+@@ -0,0 +1,4 @@
++Fixed ``tmpdir``, ``tmpdir_factory`` and ``tmp_path_factory`` failing to create the
++base temporary directory when the user name contains characters which are
++illegal in directory names (for example a Windows domain user reported as
++``contoso\john_doe``).
+diff --git a/src/_pytest/tmpdir.py b/src/_pytest/tmpdir.py
+index 29c7e19d7..3e4764494 100644
+--- a/src/_pytest/tmpdir.py
++++ b/src/_pytest/tmpdir.py
+@@ -115,7 +115,13 @@ class TempPathFactory:
+             # use a sub-directory in the temproot to speed-up
+             # make_numbered_dir() call
+             rootdir = temproot.joinpath(f"pytest-of-{user}")
+-            rootdir.mkdir(exist_ok=True)
++            try:
++                rootdir.mkdir(exist_ok=True)
++            except OSError:
++                # getuser() likely returned illegal characters for the
++                # platform, use the current process ID instead.
++                rootdir = temproot.joinpath(f"pytest-of-unknown-{os.getpid()}")
++                rootdir.mkdir(exist_ok=True)
+             basetemp = make_numbered_dir_with_cleanup(
+                 prefix="pytest-", root=rootdir, keep=3, lock_timeout=LOCK_TIMEOUT
+             )
+diff --git a/testing/test_tmpdir.py b/testing/test_tmpdir.py
+index d123287aa..f41b0778c 100644
+--- a/testing/test_tmpdir.py
++++ b/testing/test_tmpdir.py
+@@ -445,3 +445,14 @@ def test_basetemp_with_read_only_files(pytester: Pytester) -> None:
+     # running a second time and ensure we don't crash
+     result = pytester.runpytest("--basetemp=tmp")
+     assert result.ret == 0
++
++
++def test_getbasetemp_illegal_user(tmp_path, monkeypatch):
++    """Basetemp creation must not fail when the user name contains
++    characters which are illegal in directory names (#8363)."""
++    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(tmp_path))
++    monkeypatch.setattr("_pytest.tmpdir.get_user", lambda: "contoso/john_doe")
++    factory = TempPathFactory(None, lambda *args: None, _ispytest=True)
++    basetemp = factory.getbasetemp()
++    assert basetemp.is_dir()
++    assert basetemp.parent.name == f"pytest-of-unknown-{os.getpid()}"

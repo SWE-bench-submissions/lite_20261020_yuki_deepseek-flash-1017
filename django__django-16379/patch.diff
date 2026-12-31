@@ -1,0 +1,36 @@
+diff --git a/django/core/cache/backends/filebased.py b/django/core/cache/backends/filebased.py
+index 631da49444..0538c11fea 100644
+--- a/django/core/cache/backends/filebased.py
++++ b/django/core/cache/backends/filebased.py
+@@ -90,10 +90,12 @@ class FileBasedCache(BaseCache):
+ 
+     def has_key(self, key, version=None):
+         fname = self._key_to_file(key, version)
+-        if os.path.exists(fname):
++        try:
+             with open(fname, "rb") as f:
+                 return not self._is_expired(f)
+-        return False
++        except FileNotFoundError:
++            # The file may have been removed by another process.
++            return False
+ 
+     def _cull(self):
+         """
+diff --git a/tests/cache/tests.py b/tests/cache/tests.py
+index 937a55acc5..a7d7be50b8 100644
+--- a/tests/cache/tests.py
++++ b/tests/cache/tests.py
+@@ -1728,6 +1728,12 @@ class FileBasedCacheTests(BaseCacheTests, TestCase):
+         # Returns the default instead of erroring.
+         self.assertEqual(cache.get("foo", "baz"), "baz")
+ 
++    def test_has_key_ignores_enoent(self):
++        cache.set("foo", "bar")
++        os.unlink(cache._key_to_file("foo"))
++        # Returns False instead of erroring.
++        self.assertIs(cache.has_key("foo"), False)
++
+     @skipIf(
+         sys.platform == "win32",
+         "Windows only partially supports umasks and chmod.",

@@ -1,0 +1,43 @@
+diff --git a/changelog/6116.feature.rst b/changelog/6116.feature.rst
+new file mode 100644
+index 000000000..e637d3157
+--- /dev/null
++++ b/changelog/6116.feature.rst
+@@ -0,0 +1 @@
++``--co`` is now added as an alias for ``--collect-only``.
+diff --git a/src/_pytest/main.py b/src/_pytest/main.py
+index 843c5b5f7..b4261c188 100644
+--- a/src/_pytest/main.py
++++ b/src/_pytest/main.py
+@@ -109,6 +109,7 @@ def pytest_addoption(parser):
+     group.addoption(
+         "--collectonly",
+         "--collect-only",
++        "--co",
+         action="store_true",
+         help="only collect tests, don't execute them.",
+     ),
+diff --git a/testing/test_terminal.py b/testing/test_terminal.py
+index 1bec577b8..edccbce68 100644
+--- a/testing/test_terminal.py
++++ b/testing/test_terminal.py
+@@ -288,6 +288,19 @@ class TestCollectonly:
+             ["<Module test_collectonly_basic.py>", "  <Function test_func>"]
+         )
+ 
++    def test_collectonly_shortcut(self, testdir):
++        """``--co`` is an alias for ``--collect-only``."""
++        testdir.makepyfile(
++            """
++            def test_func():
++                pass
++        """
++        )
++        result = testdir.runpytest("--co")
++        result.stdout.fnmatch_lines(
++            ["<Module test_collectonly_shortcut.py>", "  <Function test_func>"]
++        )
++
+     def test_collectonly_skipped_module(self, testdir):
+         testdir.makepyfile(
+             """

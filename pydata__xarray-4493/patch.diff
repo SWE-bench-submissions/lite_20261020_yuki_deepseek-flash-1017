@@ -1,0 +1,85 @@
+diff --git a/doc/whats-new.rst b/doc/whats-new.rst
+index 471e91a8..11e252e4 100644
+--- a/doc/whats-new.rst
++++ b/doc/whats-new.rst
+@@ -96,6 +96,9 @@ Bug fixes
+   :py:meth:`Dataset.to_zarr` (:issue:`4783`, :pull:`4795`).
+   By `Julien Seguinot <https://github.com/juseg>`_.
+ - Add :py:meth:`Dataset.drop_isel` and :py:meth:`DataArray.drop_isel` (:issue:`4658`, :pull:`4819`). By `Daniel Mesejo <https://github.com/mesejo>`_.
++- Fix the Dataset constructor and :py:meth:`Dataset.update` eagerly evaluating
++  chunked dask arrays when a :py:class:`DataArray` is passed as data together
++  with explicit dimension names (:issue:`4507`).
+ 
+ Documentation
+ ~~~~~~~~~~~~~
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 64c1895d..df4461e3 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -197,13 +197,19 @@ def as_compatible_data(data, fastpath=False):
+ 
+     Finally, wrap it up with an adapter if necessary.
+     """
+-    if fastpath and getattr(data, "ndim", 0) > 0:
+-        # can't use fastpath (yet) for scalars
+-        return _maybe_wrap_data(data)
++    from xarray.core.dataarray import DataArray
++
++    if isinstance(data, DataArray):
++        # extract the primary Variable from DataArrays
++        data = data.variable
+ 
+     if isinstance(data, Variable):
+         return data.data
+ 
++    if fastpath and getattr(data, "ndim", 0) > 0:
++        # can't use fastpath (yet) for scalars
++        return _maybe_wrap_data(data)
++
+     if isinstance(data, NON_NUMPY_SUPPORTED_ARRAY_TYPES):
+         return _maybe_wrap_data(data)
+ 
+diff --git a/xarray/tests/test_dataset.py b/xarray/tests/test_dataset.py
+index db47faa8..f8544ba0 100644
+--- a/xarray/tests/test_dataset.py
++++ b/xarray/tests/test_dataset.py
+@@ -398,6 +398,18 @@ class TestDataset:
+         actual = Dataset({"z": expected["z"]})
+         assert_identical(expected, actual)
+ 
++    @requires_dask
++    def test_constructor_with_dask_dataarray(self):
++        # regression test for GH4507: passing a dask-backed DataArray together
++        # with explicit dims should not trigger computation
++        x = da.random.randint(1, 10, size=(100, 25))
++        ds = Dataset(dict(a=DataArray(x, dims=("x", "y"))))
++        assert isinstance(ds.a.data, da.Array)
++
++        ds2 = Dataset(dict(a=(("x", "y"), ds.a)))
++        assert isinstance(ds2.a.data, da.Array)
++        assert_identical(ds, ds2)
++
+     def test_constructor_invalid_dims(self):
+         # regression for GH1120
+         with pytest.raises(MergeError):
+@@ -414,6 +426,20 @@ class TestDataset:
+         actual = Dataset({"x": [5, 6, 7, 8, 9]})
+         assert_identical(expected, actual)
+ 
++    @requires_dask
++    def test_constructor_with_dask_dataarray_update(self):
++        # regression test for GH4507: Dataset.update should not compute
++        # dask-backed DataArrays
++        foo = DataArray(np.random.randn(3, 3), dims=("x", "y")).chunk()
++        ds = Dataset({"foo": foo, "bar": ("x", [1, 2, 3])})
++        update_dict = {
++            "foo": (("x", "y"), ds.foo[1:, :]),
++            "bar": ("x", ds.bar[1:]),
++        }
++        ds.update(update_dict)
++        assert isinstance(ds.foo.data, da.Array)
++        assert ds.foo.chunks is not None
++
+     def test_constructor_0d(self):
+         expected = Dataset({"x": ([], 1)})
+         for arg in [1, np.array(1), expected["x"]]:

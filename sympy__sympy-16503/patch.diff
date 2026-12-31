@@ -1,0 +1,158 @@
+diff --git a/sympy/printing/pretty/pretty.py b/sympy/printing/pretty/pretty.py
+index 7a3de3352..c2b244a75 100644
+--- a/sympy/printing/pretty/pretty.py
++++ b/sympy/printing/pretty/pretty.py
+@@ -588,8 +588,8 @@ def adjust(s, wid=None, how='<^>'):
+ 
+         # \sum \sum \sum ...
+         first = True
+-        max_upper = 0
+-        sign_height = 0
++        # the baseline of the whole expression is the baseline of the summand
++        baseline = prettyF.baseline
+ 
+         for lim in expr.limits:
+             if len(lim) == 3:
+@@ -602,17 +602,12 @@ def adjust(s, wid=None, how='<^>'):
+                 prettyUpper = self._print("")
+                 prettyLower = self._print(lim[0])
+ 
+-            max_upper = max(max_upper, prettyUpper.height())
+-
+             # Create sum sign based on the height of the argument
+             d, h, slines, adjustment = asum(
+                 H, prettyLower.width(), prettyUpper.width(), ascii_mode)
+             prettySign = stringPict('')
+             prettySign = prettyForm(*prettySign.stack(*slines))
+ 
+-            if first:
+-                sign_height = prettySign.height()
+-
+             prettySign = prettyForm(*prettySign.above(prettyUpper))
+             prettySign = prettyForm(*prettySign.below(prettyLower))
+ 
+@@ -627,9 +622,13 @@ def adjust(s, wid=None, how='<^>'):
+             pad = prettyForm(*pad.stack(*[' ']*h))
+             prettySign = prettyForm(*prettySign.right(pad))
+             # put the present prettyF to the right
++            old_baseline = prettyF.baseline
+             prettyF = prettyForm(*prettySign.right(prettyF))
++            # keep track of the row the summand baseline ends up in, as the
++            # sign and the summand are aligned on their baselines
++            baseline += prettyF.baseline - old_baseline
+ 
+-        prettyF.baseline = max_upper + sign_height//2
++        prettyF.baseline = baseline
+         prettyF.binding = prettyForm.MUL
+         return prettyF
+ 
+diff --git a/sympy/printing/pretty/tests/test_pretty.py b/sympy/printing/pretty/tests/test_pretty.py
+index 4c48fda6e..5b66e88b0 100644
+--- a/sympy/printing/pretty/tests/test_pretty.py
++++ b/sympy/printing/pretty/tests/test_pretty.py
+@@ -4824,14 +4824,14 @@ def test_pretty_sum():
+            1 + -                         \n\
+     oo         n                         \n\
+   _____    _____                         \n\
+-  \\    `   \\    `                        \n\
+-   \\        \\     /        1    \\        \n\
+-    \\        \\    |1 + ---------|        \n\
+-     \\        \\   |          1  |     1  \n\
+-      )        )  |    1 + -----| + -----\n\
+-     /        /   |            1|       1\n\
+-    /        /    |        1 + -|   1 + -\n\
+-   /        /     \\            k/       k\n\
++  \    `   \    `                        \n\
++   \        \     /        1    \     1  \n\
++    \        \    |1 + ---------| + -----\n\
++     \        \   |          1  |       1\n\
++      )        )  |    1 + -----|   1 + -\n\
++     /        /   |            1|       k\n\
++    /        /    |        1 + -|        \n\
++   /        /     \            k/        \n\
+   /____,   /____,                        \n\
+       1   k = 111                        \n\
+ k = -----                                \n\
+@@ -4844,14 +4844,14 @@ def test_pretty_sum():
+     ∞          n                         \n\
+   ______   ______                        \n\
+   ╲        ╲                             \n\
+-   ╲        ╲     ⎛        1    ⎞        \n\
+-    ╲        ╲    ⎜1 + ─────────⎟        \n\
+-     ╲        ╲   ⎜          1  ⎟        \n\
+-      ╲        ╲  ⎜    1 + ─────⎟     1  \n\
+-      ╱        ╱  ⎜            1⎟ + ─────\n\
+-     ╱        ╱   ⎜        1 + ─⎟       1\n\
+-    ╱        ╱    ⎝            k⎠   1 + ─\n\
+-   ╱        ╱                           k\n\
++   ╲        ╲     ⎛        1    ⎞     1  \n\
++    ╲        ╲    ⎜1 + ─────────⎟ + ─────\n\
++     ╲        ╲   ⎜          1  ⎟       1\n\
++      ╲        ╲  ⎜    1 + ─────⎟   1 + ─\n\
++      ╱        ╱  ⎜            1⎟       k\n\
++     ╱        ╱   ⎜        1 + ─⎟        \n\
++    ╱        ╱    ⎝            k⎠        \n\
++   ╱        ╱                            \n\
+   ╱        ╱                             \n\
+   ‾‾‾‾‾‾   ‾‾‾‾‾‾                        \n\
+       1   k = 111                        \n\
+@@ -6612,6 +6612,59 @@ def test_issue_15583():
+     assert e == result
+ 
+ 
++def test_issue_16503():
++    expr = Sum(x, (x, 1, oo)) + 3
++    ascii_str = \
++"""\
++  oo       \n\
++ __        \n\
++ \\ `       \n\
++  )   x + 3\n\
++ /_,       \n\
++x = 1      \
++"""
++    ucode_str = \
++u("""\
++  ∞        \n\
++ ___       \n\
++ ╲         \n\
++  ╲   x + 3\n\
++  ╱        \n\
++ ╱         \n\
++ ‾‾‾       \n\
++x = 1      \
++""")
++
++    assert pretty(expr) == ascii_str
++    assert upretty(expr) == ucode_str
++
++    expr = Sum(x**2, (x, 1, oo)) + 3
++    ascii_str = \
++"""\
++  oo        \n\
++ ___        \n\
++ \\  `       \n\
++  \\    2    \n\
++  /   x  + 3\n\
++ /__,       \n\
++x = 1       \
++"""
++    ucode_str = \
++u("""\
++  ∞         \n\
++ ___        \n\
++ ╲          \n\
++  ╲    2    \n\
++  ╱   x  + 3\n\
++ ╱          \n\
++ ‾‾‾        \n\
++x = 1       \
++""")
++
++    assert pretty(expr) == ascii_str
++    assert upretty(expr) == ucode_str
++
++
+ def test_matrixSymbolBold():
+     # Issue 15871
+     def boldpretty(expr):

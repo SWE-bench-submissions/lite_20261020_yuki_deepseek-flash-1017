@@ -1,0 +1,96 @@
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 5cacc037..e5b7d9e7 100644
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -52,6 +52,10 @@ def _is_ignored_file(
+     ignore_list_re: list[Pattern[str]],
+     ignore_list_paths_re: list[Pattern[str]],
+ ) -> bool:
++    # Normalize the path so that the patterns are matched against a
++    # consistent representation, e.g. without a leading './' and with a
++    # single separator style.
++    element = os.path.normpath(element)
+     basename = os.path.basename(element)
+     return (
+         basename in ignore_list
+diff --git a/pylint/lint/pylinter.py b/pylint/lint/pylinter.py
+index e2bbf061..44cb8f5f 100644
+--- a/pylint/lint/pylinter.py
++++ b/pylint/lint/pylinter.py
+@@ -607,14 +607,31 @@ class PyLinter(
+                         continue
+ 
+                     if "__init__.py" in files:
+-                        skip_subtrees.append(root)
+-                        yield root
+-                    else:
+-                        yield from (
+-                            os.path.join(root, file)
+-                            for file in files
+-                            if file.endswith(".py")
++                        # A package is discovered as a whole directory, so it is
++                        # only worth discovering if its '__init__.py' is not
++                        # ignored by the configuration.
++                        if not _is_ignored_file(
++                            os.path.join(root, "__init__.py"),
++                            self.config.ignore,
++                            self.config.ignore_patterns,
++                            self.config.ignore_paths,
++                        ):
++                            skip_subtrees.append(root)
++                            yield root
++                            continue
++                        # Otherwise fall back to the modules it contains, as
++                        # they may not all be ignored.
++                    yield from (
++                        os.path.join(root, file)
++                        for file in files
++                        if file.endswith(".py")
++                        and not _is_ignored_file(
++                            os.path.join(root, file),
++                            self.config.ignore,
++                            self.config.ignore_patterns,
++                            self.config.ignore_paths,
+                         )
++                    )
+             else:
+                 yield something
+ 
+diff --git a/tests/lint/unittest_lint.py b/tests/lint/unittest_lint.py
+index 3dbde39c..3445d338 100644
+--- a/tests/lint/unittest_lint.py
++++ b/tests/lint/unittest_lint.py
+@@ -912,6 +912,33 @@ def test_recursive_ignore(ignore_parameter, ignore_parameter_value) -> None:
+     assert module in linted_file_paths
+ 
+ 
++@pytest.mark.parametrize("directory", [".", "./"])
++def test_recursive_ignore_paths(directory: str) -> None:
++    """Make sure 'ignore-paths' is taken into account when discovering files.
++
++    The paths that are matched against the patterns are the ones that were
++    discovered while walking the given directory, so they can contain a
++    leading './'. They must still match patterns written relative to the
++    current working directory.
++    """
++    with tempdir():
++        create_files(["src/gen/generated.py", "src/module.py"])
++        (Path("src") / "gen" / "__init__.py").write_text("", encoding="utf-8")
++
++        run = Run(
++            ["--recursive=y", "--ignore-paths=^src/gen/.*$", directory], exit=False
++        )
++
++        linted_files = run.linter._iterate_file_descrs(
++            tuple(run.linter._discover_files([directory]))
++        )
++        linted_file_paths = {abspath(file_item.filepath) for file_item in linted_files}
++
++        assert abspath(join("src", "module.py")) in linted_file_paths
++        assert abspath(join("src", "gen", "generated.py")) not in linted_file_paths
++        assert abspath(join("src", "gen", "__init__.py")) not in linted_file_paths
++
++
+ def test_import_sibling_module_from_namespace(initialized_linter: PyLinter) -> None:
+     """If the parent directory above `namespace` is on sys.path, ensure that
+     modules under `namespace` can import each other without raising `import-error`."""

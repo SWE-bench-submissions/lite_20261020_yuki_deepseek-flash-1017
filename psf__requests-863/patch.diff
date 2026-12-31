@@ -1,0 +1,32 @@
+diff --git a/docs/user/advanced.rst b/docs/user/advanced.rst
+index f9f314a..8011e94 100644
+--- a/docs/user/advanced.rst
++++ b/docs/user/advanced.rst
+@@ -193,6 +193,11 @@ argument.
+     def print_url(args):
+         print args['url']
+ 
++If you want to attach more than one callback to a hook, pass a list of
++callback functions instead. They are called in the order given::
++
++    hooks=dict(args=[print_url, hack_headers])
++
+ If an error occurs while executing your callback, a warning is given.
+ 
+ If the callback function returns a value, it is assumed that it is to
+diff --git a/requests/models.py b/requests/models.py
+index d845637..948a80b 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -463,7 +463,10 @@ class Request(object):
+     def register_hook(self, event, hook):
+         """Properly register a hook."""
+ 
+-        self.hooks[event].append(hook)
++        if callable(hook):
++            self.hooks[event].append(hook)
++        elif hasattr(hook, '__iter__'):
++            self.hooks[event].extend(h for h in hook if callable(h))
+ 
+     def deregister_hook(self, event, hook):
+         """Deregister a previously registered hook.

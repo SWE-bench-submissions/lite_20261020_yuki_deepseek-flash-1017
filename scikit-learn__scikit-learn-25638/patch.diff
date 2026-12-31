@@ -1,0 +1,130 @@
+diff --git a/doc/whats_new/v1.3.rst b/doc/whats_new/v1.3.rst
+index e7cd4c1a0..31dcc6ec3 100644
+--- a/doc/whats_new/v1.3.rst
++++ b/doc/whats_new/v1.3.rst
+@@ -239,6 +239,13 @@ Changelog
+ :mod:`sklearn.utils`
+ ....................
+ 
++- |Fix| :func:`utils.multiclass.type_of_target`,
++  :func:`utils.multiclass.is_multilabel` and
++  :func:`utils.multiclass.unique_labels` now support pandas nullable dtypes such
++  as `"Int64"`, `"Float64"` and `"boolean"`. Such data used to be interpreted as
++  `"unknown"` targets because numpy converts them to `object` dtype arrays.
++  :pr:`25638`.
++
+ - |API| :func:`estimator_checks.check_transformers_unfitted_stateless` has been
+   introduced to ensure stateless transformers don't raise `NotFittedError`
+   during `transform` with no prior call to `fit` or `fit_transform`.
+diff --git a/sklearn/utils/multiclass.py b/sklearn/utils/multiclass.py
+index 5eaef2fde..947093386 100644
+--- a/sklearn/utils/multiclass.py
++++ b/sklearn/utils/multiclass.py
+@@ -34,6 +34,53 @@ def _unique_indicator(y):
+     )
+ 
+ 
++def _is_pandas_nullable_dtype(dtype):
++    """Whether `dtype` is a pandas nullable dtype backed by a masked array.
++
++    pandas nullable dtypes such as ``"Int64"``, ``"Float64"`` and ``"boolean"``
++    are converted to ``object`` dtype when converted to numpy arrays, which
++    makes them indistinguishable from arrays of arbitrary Python objects.
++    """
++    return (
++        dtype is not None
++        # numpy dtypes are instances of np.dtype, pandas extension dtypes are not
++        and not isinstance(dtype, np.dtype)
++        # masked extension dtypes expose the equivalent numpy dtype
++        and getattr(dtype, "numpy_dtype", None) is not None
++    )
++
++
++def _as_numpy_if_pandas_nullable(y):
++    """Convert `y` to a numpy array when it only holds pandas nullable dtypes.
++
++    pandas objects holding nullable dtypes, i.e. pandas Series, Index and
++    extension arrays as well as pandas DataFrames, are handled. Such containers
++    are equivalent to their numpy counterparts as long as they do not hold
++    missing values and can therefore be converted. When the conversion is not
++    possible, e.g. because of missing values, `y` is returned unchanged.
++    """
++    if issparse(y):
++        return y
++    # pandas DataFrames expose one ``dtype`` per column via ``dtypes`` while
++    # pandas Series, Index and extension arrays expose a single ``dtype``.
++    dtypes = getattr(y, "dtypes", None)
++    if dtypes is not None and hasattr(dtypes, "items"):
++        if not all(_is_pandas_nullable_dtype(dtype) for dtype in dtypes):
++            return y
++        # use the numpy dtype that all columns can be cast to, e.g. a
++        # DataFrame with "Int64" and "Float64" columns gives a float64 array
++        astype_arg = np.result_type(*[dtype.numpy_dtype for dtype in dtypes])
++    else:
++        dtype = getattr(y, "dtype", None)
++        if not _is_pandas_nullable_dtype(dtype):
++            return y
++        astype_arg = dtype.numpy_dtype
++    try:
++        return np.asarray(y.astype(astype_arg))
++    except (TypeError, ValueError):
++        return y
++
++
+ _FN_UNIQUE_LABELS = {
+     "binary": _unique_multiclass,
+     "multiclass": _unique_multiclass,
+@@ -152,6 +199,7 @@ def is_multilabel(y):
+     True
+     """
+     xp, is_array_api = get_namespace(y)
++    y = _as_numpy_if_pandas_nullable(y)
+     if hasattr(y, "__array__") or isinstance(y, Sequence) or is_array_api:
+         # DeprecationWarning will be replaced by ValueError, see NEP 34
+         # https://numpy.org/neps/nep-0034-infer-dtype-is-object.html
+@@ -295,6 +343,8 @@ def type_of_target(y, input_name=""):
+     if sparse_pandas:
+         raise ValueError("y cannot be class 'SparseSeries' or 'SparseArray'")
+ 
++    y = _as_numpy_if_pandas_nullable(y)
++
+     if is_multilabel(y):
+         return "multilabel-indicator"
+ 
+diff --git a/sklearn/utils/tests/test_multiclass.py b/sklearn/utils/tests/test_multiclass.py
+index cf5858d0f..d2502032d 100644
+--- a/sklearn/utils/tests/test_multiclass.py
++++ b/sklearn/utils/tests/test_multiclass.py
+@@ -337,6 +337,32 @@ def test_type_of_target():
+             type_of_target(example)
+ 
+ 
++@pytest.mark.parametrize("dtype", ["Int64", "Float64", "boolean"])
++def test_type_of_target_pandas_nullable(dtype):
++    pd = pytest.importorskip("pandas")
++
++    y = pd.Series([1, 0, 0, 1, 0, 1, 1, 0, 1], dtype=dtype)
++    assert type_of_target(y) == "binary"
++
++
++@pytest.mark.parametrize("dtype", ["Int64", "Float64"])
++def test_type_of_target_pandas_nullable_multiclass(dtype):
++    pd = pytest.importorskip("pandas")
++
++    y = pd.Series([1, 0, 2, 1, 0, 1, 1, 0, 1], dtype=dtype)
++    assert type_of_target(y) == "multiclass"
++
++
++@pytest.mark.parametrize("dtype", ["Int64", "Float64", "boolean"])
++def test_unique_labels_pandas_nullable(dtype):
++    pd = pytest.importorskip("pandas")
++
++    y_true = pd.Series([1, 0, 0, 1, 0, 1, 1, 0, 1], dtype=dtype)
++    y_predicted = pd.Series([0, 0, 1, 1, 0, 1, 1, 1, 1], dtype="int64")
++
++    assert_array_equal(unique_labels(y_true, y_predicted), [0, 1])
++
++
+ def test_type_of_target_pandas_sparse():
+     pd = pytest.importorskip("pandas")
+ 

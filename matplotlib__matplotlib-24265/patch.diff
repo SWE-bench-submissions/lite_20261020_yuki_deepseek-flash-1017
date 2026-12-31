@@ -1,0 +1,86 @@
+diff --git a/lib/matplotlib/style/core.py b/lib/matplotlib/style/core.py
+index fb0a5426e6..8d657f67f4 100644
+--- a/lib/matplotlib/style/core.py
++++ b/lib/matplotlib/style/core.py
+@@ -36,6 +36,29 @@ BASE_LIBRARY_PATH = os.path.join(mpl.get_data_path(), 'stylelib')
+ # Users may want multiple library paths, so store a list of paths.
+ USER_LIBRARY_PATHS = [os.path.join(mpl.get_configdir(), 'stylelib')]
+ STYLE_EXTENSION = 'mplstyle'
++# Aliases for styles whose names changed over time.
++_STYLE_ALIASES = {'mpl20': 'default', 'mpl15': 'classic'}
++# The builtin seaborn styles were renamed in 3.6 to not clash with the ones
++# shipped by seaborn itself.  Keep the old names working for backwards
++# compatibility, but deprecate them.
++_DEPRECATED_SEABORN_STYLES = {
++    'seaborn': 'seaborn-v0_8',
++    'seaborn-bright': 'seaborn-v0_8-bright',
++    'seaborn-colorblind': 'seaborn-v0_8-colorblind',
++    'seaborn-dark': 'seaborn-v0_8-dark',
++    'seaborn-darkgrid': 'seaborn-v0_8-darkgrid',
++    'seaborn-dark-palette': 'seaborn-v0_8-dark-palette',
++    'seaborn-deep': 'seaborn-v0_8-deep',
++    'seaborn-muted': 'seaborn-v0_8-muted',
++    'seaborn-notebook': 'seaborn-v0_8-notebook',
++    'seaborn-paper': 'seaborn-v0_8-paper',
++    'seaborn-pastel': 'seaborn-v0_8-pastel',
++    'seaborn-poster': 'seaborn-v0_8-poster',
++    'seaborn-talk': 'seaborn-v0_8-talk',
++    'seaborn-ticks': 'seaborn-v0_8-ticks',
++    'seaborn-white': 'seaborn-v0_8-white',
++    'seaborn-whitegrid': 'seaborn-v0_8-whitegrid',
++}
+ # A list of rcParams that should not be applied from styles
+ STYLE_BLACKLIST = {
+     'interactive', 'backend', 'webagg.port', 'webagg.address',
+@@ -108,36 +131,17 @@ def use(style):
+     else:
+         styles = style
+ 
+-    style_alias = {'mpl20': 'default', 'mpl15': 'classic'}
+-
+     def fix_style(s):
+         if isinstance(s, str):
+-            s = style_alias.get(s, s)
+-            if s in [
+-                "seaborn",
+-                "seaborn-bright",
+-                "seaborn-colorblind",
+-                "seaborn-dark",
+-                "seaborn-darkgrid",
+-                "seaborn-dark-palette",
+-                "seaborn-deep",
+-                "seaborn-muted",
+-                "seaborn-notebook",
+-                "seaborn-paper",
+-                "seaborn-pastel",
+-                "seaborn-poster",
+-                "seaborn-talk",
+-                "seaborn-ticks",
+-                "seaborn-white",
+-                "seaborn-whitegrid",
+-            ]:
++            s = _STYLE_ALIASES.get(s, s)
++            if s in _DEPRECATED_SEABORN_STYLES:
+                 _api.warn_deprecated(
+                     "3.6", message="The seaborn styles shipped by Matplotlib "
+                     "are deprecated since %(since)s, as they no longer "
+                     "correspond to the styles shipped by seaborn. However, "
+                     "they will remain available as 'seaborn-v0_8-<style>'. "
+                     "Alternatively, directly use the seaborn API instead.")
+-                s = s.replace("seaborn", "seaborn-v0_8")
++                s = _DEPRECATED_SEABORN_STYLES[s]
+         return s
+ 
+     for style in map(fix_style, styles):
+@@ -247,6 +251,11 @@ def update_nested_dict(main_dict, new_dict):
+ # Load style library
+ # ==================
+ _base_library = read_style_directory(BASE_LIBRARY_PATH)
++# Expose the deprecated seaborn styles through the style library as well, so
++# that e.g. ``style.library['seaborn-colorblind']`` keeps working.  User
++# styles can still override these aliases via `update_user_library`.
++for _old_name, _new_name in _DEPRECATED_SEABORN_STYLES.items():
++    _base_library.setdefault(_old_name, _base_library[_new_name])
+ library = None
+ available = []
+ 

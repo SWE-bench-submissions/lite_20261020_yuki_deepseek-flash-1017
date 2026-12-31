@@ -1,0 +1,38 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 7d226955d5..41eb3c8a63 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -8,6 +8,7 @@ import math
+ import re
+ import types
+ import uuid
++from importlib import import_module
+ 
+ from django.conf import SettingsReference
+ from django.db import models
+@@ -90,10 +91,23 @@ class DeconstructableSerializer(BaseSerializer):
+ 
+     @staticmethod
+     def _serialize_path(path):
+-        module, name = path.rsplit(".", 1)
++        # A path may refer to an inner class, e.g. "app.models.Outer.Inner".
++        # Find the module by looking for the longest importable prefix of
++        # the path; the remainder is the (possibly nested) class name.
++        parts = path.split(".")
++        for i in range(len(parts) - 1, 0, -1):
++            module = ".".join(parts[:i])
++            try:
++                import_module(module)
++            except ImportError:
++                continue
++            break
++        else:
++            i = len(parts) - 1
++            module = ".".join(parts[:i])
+         if module == "django.db.models":
+             imports = {"from django.db import models"}
+-            name = "models.%s" % name
++            name = "models.%s" % ".".join(parts[i:])
+         else:
+             imports = {"import %s" % module}
+             name = path

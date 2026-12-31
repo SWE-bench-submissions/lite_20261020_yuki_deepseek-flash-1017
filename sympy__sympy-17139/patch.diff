@@ -1,0 +1,32 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index ad1130ef9..612bc0bb6 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,6 +500,8 @@ def _f(rv):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
++        if not rv.exp.is_real:
++            return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+index 54be6e1dc..839a6c679 100644
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -81,12 +81,14 @@ def test_TR5():
+     assert TR5(sin(x)**2) == -cos(x)**2 + 1
+     assert TR5(sin(x)**-2) == sin(x)**(-2)
+     assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
++    assert TR5(sin(x)**I) == sin(x)**I
+ 
+ 
+ def test_TR6():
+     assert TR6(cos(x)**2) == -sin(x)**2 + 1
+     assert TR6(cos(x)**-2) == cos(x)**(-2)
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
++    assert TR6(cos(x)**I) == cos(x)**I
+ 
+ 
+ def test_TR7():

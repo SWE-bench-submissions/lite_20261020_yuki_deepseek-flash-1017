@@ -1,0 +1,31 @@
+diff --git a/changelog/5413.bugfix.rst b/changelog/5413.bugfix.rst
+new file mode 100644
+index 000000000..a0f2a6466
+--- /dev/null
++++ b/changelog/5413.bugfix.rst
+@@ -0,0 +1,7 @@
++The string representation of ``ExceptionInfo`` (as returned by ``pytest.raises``)
++now matches its ``repr()``, i.e. ``<ExceptionInfo ValueError tblen=1>``.
++
++Previously ``str(excinfo)`` returned the file, line number and the (possibly
++truncated) exception message, which was easy to mistake for the exception's own
++string representation; use ``str(excinfo.value)`` to obtain the exception
++message instead.
+diff --git a/src/_pytest/_code/code.py b/src/_pytest/_code/code.py
+index c4ed961ac..9644c61ec 100644
+--- a/src/_pytest/_code/code.py
++++ b/src/_pytest/_code/code.py
+@@ -534,13 +534,6 @@ class ExceptionInfo:
+         )
+         return fmt.repr_excinfo(self)
+ 
+-    def __str__(self):
+-        if self._excinfo is None:
+-            return repr(self)
+-        entry = self.traceback[-1]
+-        loc = ReprFileLocation(entry.path, entry.lineno + 1, self.exconly())
+-        return str(loc)
+-
+     def match(self, regexp):
+         """
+         Check whether the regular expression 'regexp' is found in the string

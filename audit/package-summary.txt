@@ -1,0 +1,1 @@
+20261020_yuki_deepseek-flash-1017: 216 resolved, 0 without a patch, 0 without logs, 300 trajectories

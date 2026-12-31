@@ -1,0 +1,72 @@
+diff --git a/lib/matplotlib/pyplot.py b/lib/matplotlib/pyplot.py
+index e3c66ea67c..65e2fbb8cd 100644
+--- a/lib/matplotlib/pyplot.py
++++ b/lib/matplotlib/pyplot.py
+@@ -222,7 +222,6 @@ def switch_backend(newbackend):
+     global _backend_mod
+     # make sure the init is pulled up so we can assign to it later
+     import matplotlib.backends
+-    close("all")
+ 
+     if newbackend is rcsetup._auto_backend_sentinel:
+         current_framework = cbook._get_running_interactive_framework()
+@@ -260,6 +259,15 @@ def switch_backend(newbackend):
+             rcParamsOrig["backend"] = "agg"
+             return
+ 
++    # Have to escape the switch on access logic
++    old_backend = dict.__getitem__(rcParams, 'backend')
++    if old_backend is rcsetup._auto_backend_sentinel:
++        # The auto backend sentinel may have been restored (e.g. by exiting an
++        # rc_context, or by rcdefaults()) after the backend was already
++        # resolved and figures were created; those figures are still usable
++        # with the backend we are about to load, so keep track of it.
++        old_backend = rcParamsDefault['backend']
++
+     backend_mod = importlib.import_module(
+         cbook._backend_module_name(newbackend))
+     canvas_class = backend_mod.FigureCanvas
+@@ -307,6 +315,14 @@ def switch_backend(newbackend):
+     _log.debug("Loaded backend %s version %s.",
+                newbackend, backend_mod.backend_version)
+ 
++    if (old_backend is rcsetup._auto_backend_sentinel
++            or str(old_backend).lower() != str(newbackend).lower()):
++        # Only close the existing figures if the backend is actually changing:
++        # merely resolving the "auto" backend (as `get_backend()` does, or as
++        # happens when the auto setting was restored by an rc_context) must not
++        # destroy them.
++        close("all")
++
+     rcParams['backend'] = rcParamsDefault['backend'] = newbackend
+     _backend_mod = backend_mod
+     for func_name in ["new_figure_manager", "draw_if_interactive", "show"]:
+diff --git a/lib/matplotlib/tests/test_pyplot.py b/lib/matplotlib/tests/test_pyplot.py
+index f824df490c..a698e3073c 100644
+--- a/lib/matplotlib/tests/test_pyplot.py
++++ b/lib/matplotlib/tests/test_pyplot.py
+@@ -166,6 +166,24 @@ def test_close():
+                          "a string, or None, not <class 'float'>"
+ 
+ 
++def test_get_backend_does_not_close_figures():
++    # Test that resolving the "auto" backend, which get_backend() may have to
++    # do, does not close existing figures (GH #23299).  This notably happens
++    # when the first figure is created inside an rc_context, as exiting the
++    # context restores the unresolved backend setting.
++    fig = plt.figure()
++    try:
++        # Restore the "auto" backend sentinel, as left behind by rc_context.
++        dict.__setitem__(mpl.rcParams, "backend",
++                         mpl.rcsetup._auto_backend_sentinel)
++        mpl.get_backend()
++        assert plt.get_fignums() == [fig.number]
++        # The figure must still be usable, e.g. closeable.
++        plt.close(fig)
++    finally:
++        plt.close(fig)
++
++
+ def test_subplot_reuse():
+     ax1 = plt.subplot(121)
+     assert ax1 is plt.gca()

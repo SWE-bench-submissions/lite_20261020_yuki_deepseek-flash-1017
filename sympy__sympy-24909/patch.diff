@@ -1,0 +1,80 @@
+diff --git a/sympy/physics/units/prefixes.py b/sympy/physics/units/prefixes.py
+index ca6a642156..8d9c24fa5c 100644
+--- a/sympy/physics/units/prefixes.py
++++ b/sympy/physics/units/prefixes.py
+@@ -83,11 +83,12 @@ def __mul__(self, other):
+         if not isinstance(other, (Quantity, Prefix)):
+             return super().__mul__(other)
+ 
+-        fact = self.scale_factor * other.scale_factor
++        if isinstance(other, Prefix):
++            fact = self.scale_factor * other.scale_factor
++
++            if fact == 1:
++                return 1
+ 
+-        if fact == 1:
+-            return 1
+-        elif isinstance(other, Prefix):
+             # simplify prefix
+             for p in PREFIXES:
+                 if PREFIXES[p].scale_factor == fact:
+@@ -96,15 +97,22 @@ def __mul__(self, other):
+ 
+         return self.scale_factor * other
+ 
++    def __rmul__(self, other):
++        from sympy.physics.units import Quantity
++        if not isinstance(other, (Quantity, Prefix)):
++            return super().__rmul__(other)
++        return self.__mul__(other)
++
+     def __truediv__(self, other):
+         if not hasattr(other, "scale_factor"):
+             return super().__truediv__(other)
+ 
+-        fact = self.scale_factor / other.scale_factor
++        if isinstance(other, Prefix):
++            fact = self.scale_factor / other.scale_factor
++
++            if fact == 1:
++                return 1
+ 
+-        if fact == 1:
+-            return 1
+-        elif isinstance(other, Prefix):
+             for p in PREFIXES:
+                 if PREFIXES[p].scale_factor == fact:
+                     return PREFIXES[p]
+diff --git a/sympy/physics/units/tests/test_prefixes.py b/sympy/physics/units/tests/test_prefixes.py
+index 8a7ae3a2c4..0d8daf24c3 100644
+--- a/sympy/physics/units/tests/test_prefixes.py
++++ b/sympy/physics/units/tests/test_prefixes.py
+@@ -33,6 +33,7 @@ def test_prefix_operations():
+ 
+     assert dodeca * m == 12 * m
+     assert dodeca / m == 12 / m
++    assert m * dodeca == 12 * m
+ 
+     expr1 = kilo * 3
+     assert isinstance(expr1, Mul)
+@@ -83,3 +84,19 @@ def test_bases():
+ def test_repr():
+     assert eval(repr(kilo)) == kilo
+     assert eval(repr(kibi)) == kibi
++
++
++def test_prefix_multiplied_with_quantity_24909():
++    # A prefix multiplied by a quantity must not collapse to 1 just because
++    # the quantity has a scale factor equal to the inverse of the prefix.
++    from sympy.physics.units import milli, kilo, W, V, kg
++
++    assert milli * W == W / 1000
++    assert milli * V == V / 1000
++    assert milli * kg == kg / 1000
++    assert kilo * kg == 1000 * kg
++    assert kilo / kg == 1000 / kg
++
++    # Multiplication is commutative, so the prefix on the right is equivalent.
++    assert W * milli == W / 1000
++    assert V * milli == V / 1000

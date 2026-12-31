@@ -1,0 +1,68 @@
+diff --git a/django/db/models/query_utils.py b/django/db/models/query_utils.py
+index c2623f099f..c217018cab 100644
+--- a/django/db/models/query_utils.py
++++ b/django/db/models/query_utils.py
+@@ -5,7 +5,6 @@ Factored out from django.db.models.query to avoid making the main module very
+ large and/or so that they can be used by other modules without getting into
+ circular import difficulties.
+ """
+-import copy
+ import functools
+ import inspect
+ from collections import namedtuple
+@@ -46,10 +45,10 @@ class Q(tree.Node):
+ 
+         # If the other Q() is empty, ignore it and just use `self`.
+         if not other:
+-            return copy.deepcopy(self)
++            return self.copy()
+         # Or if this Q is empty, ignore it and just use `other`.
+         elif not self:
+-            return copy.deepcopy(other)
++            return other.copy()
+ 
+         obj = type(self)()
+         obj.connector = conn
+diff --git a/django/utils/tree.py b/django/utils/tree.py
+index 302cd37d5f..9ffbce3dc6 100644
+--- a/django/utils/tree.py
++++ b/django/utils/tree.py
+@@ -53,6 +53,15 @@ class Node:
+         obj.children = copy.deepcopy(self.children, memodict)
+         return obj
+ 
++    def copy(self):
++        """
++        Create a shallow copy of this node. Subclasses (e.g. Q) that need a
++        distinct class for the copy can rely on _new_instance().
++        """
++        obj = self._new_instance(connector=self.connector, negated=self.negated)
++        obj.children = self.children[:]
++        return obj
++
+     def __len__(self):
+         """Return the number of children this node has."""
+         return len(self.children)
+diff --git a/tests/queries/tests.py b/tests/queries/tests.py
+index 1cbe005fa8..754ae291dc 100644
+--- a/tests/queries/tests.py
++++ b/tests/queries/tests.py
+@@ -3298,6 +3298,18 @@ class JoinReuseTest(TestCase):
+         self.assertSequenceEqual(qs, [hp])
+ 
+ 
++    def test_q_object_or_with_non_pickleable_object(self):
++        # Combining with an empty Q() shouldn't deepcopy() the other Q(), as
++        # its children may not be pickleable (e.g. dict_keys).
++        q = Q(x__in={}.keys())
++        self.assertEqual(Q() | q, q)
++        self.assertEqual(q | Q(), q)
++        self.assertEqual(Q() & q, q)
++        self.assertEqual(q & Q(), q)
++        self.assertIsInstance(Q() | q, Q)
++        self.assertEqual(q.children, [('x__in', {}.keys())])
++
++
+ class DisjunctionPromotionTests(TestCase):
+     def test_disjunction_promotion_select_related(self):
+         fk1 = FK1.objects.create(f1='f1', f2='f2')

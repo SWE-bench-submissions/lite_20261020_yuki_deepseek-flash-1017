@@ -1,0 +1,97 @@
+diff --git a/doc/api/next_api_changes/behavior/24334-AK.rst b/doc/api/next_api_changes/behavior/24334-AK.rst
+new file mode 100644
+index 0000000000..b1681f1d02
+--- /dev/null
++++ b/doc/api/next_api_changes/behavior/24334-AK.rst
+@@ -0,0 +1,10 @@
++Invalid keyword arguments to ``Axis.set_ticks`` are now reported
++~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++`.Axis.set_ticks` (and thus `.Axes.set_xticks` and `.Axes.set_yticks`) now
++validates its ``**kwargs`` as `.Text` properties even when no *labels* are
++passed. Previously, these arguments were silently ignored in that case, so
++that e.g. ``ax.set_xticks([0, 1], xticklabels=["a", "b"])`` did nothing at
++all (note the incorrect ``xticklabels``); such a call now raises an
++`AttributeError`. As before, the properties only take effect when *labels* is
++passed; use `.Axes.tick_params` to configure the tick labels otherwise.
+diff --git a/lib/matplotlib/axis.py b/lib/matplotlib/axis.py
+index af0815d41d..e681b63f99 100644
+--- a/lib/matplotlib/axis.py
++++ b/lib/matplotlib/axis.py
+@@ -2013,6 +2013,8 @@ class Axis(martist.Artist):
+         **kwargs
+             `.Text` properties for the labels. These take effect only if you
+             pass *labels*. In other cases, please use `~.Axes.tick_params`.
++            Invalid properties are reported as errors even if *labels* is not
++            passed, so that typos do not go unnoticed.
+ 
+         Notes
+         -----
+@@ -2021,11 +2023,34 @@ class Axis(martist.Artist):
+         other limits, you should set the limits explicitly after setting the
+         ticks.
+         """
++        if labels is None:
++            # The kwargs only have an effect if *labels* is passed, but they
++            # must still be validated, so that e.g. ``set_xticks([0, 1],
++            # xticklabels=["a", "b"])`` does not silently do nothing.
++            self._validate_ticklabel_kwargs(kwargs)
+         result = self._set_tick_locations(ticks, minor=minor)
+         if labels is not None:
+             self.set_ticklabels(labels, minor=minor, **kwargs)
+         return result
+ 
++    @staticmethod
++    def _validate_ticklabel_kwargs(kwargs):
++        """
++        Check that *kwargs* are valid `.Text` properties.
++
++        The check is performed against a throwaway `.Text` so that both the
++        property names and their values are validated, and so that errors are
++        reported in the same way as when the properties are actually applied
++        to the tick labels (see `.Axis.set_ticklabels`).
++        """
++        for prop in kwargs:
++            if prop != "axes" and not hasattr(mtext.Text, f"set_{prop}"):
++                raise AttributeError(
++                    f"Text.set() got an unexpected keyword argument {prop!r} "
++                    f"('Text' object has no property {prop!r})")
++        if kwargs:
++            mtext.Text(**kwargs)
++
+     def _get_tick_boxes_siblings(self, renderer):
+         """
+         Get the bounding boxes for this `.axis` and its siblings
+diff --git a/lib/matplotlib/tests/test_axes.py b/lib/matplotlib/tests/test_axes.py
+index 3699c9df13..fdfca449ca 100644
+--- a/lib/matplotlib/tests/test_axes.py
++++ b/lib/matplotlib/tests/test_axes.py
+@@ -5763,6 +5763,28 @@ def test_set_noniterable_ticklabels():
+         ax[1].set_xticks([2, 9], 3.1)
+ 
+ 
++def test_set_ticks_invalid_kwargs():
++    # kwargs are validated even if labels are not passed (issue #24334).
++    fig, ax = plt.subplots()
++    with pytest.raises(AttributeError,
++                       match="unexpected keyword argument 'xticklabels'"):
++        ax.set_xticks([0, 1], xticklabels=['a', 'b'])
++    with pytest.raises(AttributeError,
++                       match="unexpected keyword argument 'xticklabels'"):
++        ax.set_xticks([0, 1], ['a', 'b'], xticklabels=['a', 'b'])
++    with pytest.raises(AttributeError,
++                       match="unexpected keyword argument 'xticklabels'"):
++        ax.set_yticks([0, 1], minor=True, xticklabels=['a', 'b'])
++    # Values of valid Text properties are checked as well.
++    with pytest.raises(ValueError, match="is not a valid value for color"):
++        ax.set_xticks([0, 1], color='notacolor')
++    # Valid Text properties are still accepted (although they only take effect
++    # when labels are passed).
++    ax.set_xticks([0, 1], fontsize=12, color='red')
++    assert ax.get_xticks().tolist() == [0, 1]
++    fig.canvas.draw()
++
++
+ def test_subsampled_ticklabels():
+     # test issue 11937
+     fig, ax = plt.subplots()

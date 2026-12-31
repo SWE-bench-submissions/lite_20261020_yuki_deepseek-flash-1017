@@ -1,0 +1,52 @@
+diff --git a/sympy/core/numbers.py b/sympy/core/numbers.py
+index 7bc96e68e..cdb708ff6 100644
+--- a/sympy/core/numbers.py
++++ b/sympy/core/numbers.py
+@@ -1042,7 +1042,10 @@ def __new__(cls, num, dps=None, prec=None, precision=None):
+                 # it's a hexadecimal (coming from a pickled object)
+                 # assume that it is in standard form
+                 num = list(num)
+-                num[1] = long(num[1], 16)
++                # Python 2 pickles long integers as hexadecimal strings
++                # with a trailing "L" (e.g. "1L") which cannot be
++                # converted by int() so it must be stripped first
++                num[1] = long(num[1].rstrip('L'), 16)
+                 _mpf_ = tuple(num)
+             else:
+                 if len(num) == 4:
+diff --git a/sympy/core/tests/test_numbers.py b/sympy/core/tests/test_numbers.py
+index 541840d0a..f9cee1e45 100644
+--- a/sympy/core/tests/test_numbers.py
++++ b/sympy/core/tests/test_numbers.py
+@@ -1629,6 +1629,31 @@ def test_issue_10020():
+     assert (-oo)**t == Pow(-oo, t, evaluate=False)
+ 
+ 
++def test_issue_13471():
++    # Python 2 pickles the mantissa of a Float as a hexadecimal string
++    # with a trailing "L" because it is a long there (e.g. "1L").  Such
++    # pickles must remain loadable in Python 3.
++    import pickle
++    from sympy.core import numbers
++
++    assert Float((0, '1L', 0, 1)) == Float(1)
++    assert Float((1, '1L', 0, 1)) == Float(-1)
++
++    def py2_to_pickable(mpf):
++        sign, man, exp, bc = mpf
++        return sign, hex(man)[2:] + 'L', exp, bc
++
++    to_pickable = numbers.mlib.to_pickable
++    numbers.mlib.to_pickable = py2_to_pickable
++    try:
++        dumped = pickle.dumps(Symbol('x') + Float(1.0), 2)
++    finally:
++        numbers.mlib.to_pickable = to_pickable
++
++    assert b'1L' in dumped
++    assert pickle.loads(dumped) == Symbol('x') + Float(1.0)
++
++
+ def test_invert_numbers():
+     assert S(2).invert(5) == 3
+     assert S(2).invert(S(5)/2) == S.Half

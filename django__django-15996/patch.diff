@@ -1,0 +1,74 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 38da1e6ecc..f07f2d8f17 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -125,10 +125,28 @@ class EnumSerializer(BaseSerializer):
+     def serialize(self):
+         enum_class = self.value.__class__
+         module = enum_class.__module__
+-        return (
+-            "%s.%s[%r]" % (module, enum_class.__qualname__, self.value.name),
+-            {"import %s" % module},
+-        )
++        if isinstance(self.value, enum.Flag) and self.value.name is None:
++            # A combination of flags without a name of its own is rebuilt by
++            # ORing its members together.
++            members, not_covered = enum._decompose(enum_class, self.value.value)
++            members = [member for member in members if member.name is not None]
++            combined = 0
++            for member in members:
++                combined |= member.value
++            if members and not not_covered and combined == self.value.value:
++                members = " | ".join(
++                    "%s.%s[%r]" % (module, enum_class.__qualname__, member.name)
++                    for member in members
++                )
++            else:
++                members = "%s.%s(%r)" % (
++                    module,
++                    enum_class.__qualname__,
++                    self.value.value,
++                )
++        else:
++            members = "%s.%s[%r]" % (module, enum_class.__qualname__, self.value.name)
++        return members, {"import %s" % module}
+ 
+ 
+ class FloatSerializer(BaseSimpleSerializer):
+diff --git a/tests/migrations/test_writer.py b/tests/migrations/test_writer.py
+index bad8775d4e..4ad4703276 100644
+--- a/tests/migrations/test_writer.py
++++ b/tests/migrations/test_writer.py
+@@ -402,6 +402,15 @@ class WriterTests(SimpleTestCase):
+                 {"import migrations.test_writer"},
+             ),
+         )
++        self.assertSerializedResultEqual(
++            IntFlagEnum.A | IntFlagEnum.B,
++            (
++                "migrations.test_writer.IntFlagEnum['B'] | "
++                "migrations.test_writer.IntFlagEnum['A']",
++                {"import migrations.test_writer"},
++            ),
++        )
++        self.assertSerializedEqual(IntFlagEnum.A | IntFlagEnum.B)
+         field = models.IntegerField(
+             default=IntFlagEnum.A, choices=[(m.value, m) for m in IntFlagEnum]
+         )
+@@ -665,6 +674,16 @@ class WriterTests(SimpleTestCase):
+         )
+         self.serialize_round_trip(validator)
+ 
++        # Test a string regex with multiple flags.
++        validator = RegexValidator(r"^[0-9]+$", flags=re.S | re.I)
++        string = MigrationWriter.serialize(validator)[0]
++        self.assertEqual(
++            string,
++            "django.core.validators.RegexValidator('^[0-9]+$', "
++            "flags=re.RegexFlag['DOTALL'] | re.RegexFlag['IGNORECASE'])",
++        )
++        self.serialize_round_trip(validator)
++
+         # Test message and code
+         validator = RegexValidator("^[-a-zA-Z0-9_]+$", "Invalid", "invalid")
+         string = MigrationWriter.serialize(validator)[0]

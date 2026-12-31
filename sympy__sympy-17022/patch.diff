@@ -1,0 +1,39 @@
+diff --git a/sympy/printing/codeprinter.py b/sympy/printing/codeprinter.py
+index a900b2100..af2a73bb0 100644
+--- a/sympy/printing/codeprinter.py
++++ b/sympy/printing/codeprinter.py
+@@ -508,6 +508,9 @@ def _print_not_supported(self, expr):
+     _print_MutableDenseMatrix = _print_not_supported
+     _print_MatrixBase = _print_not_supported
+     _print_DeferredVector = _print_not_supported
++    _print_Identity = _print_not_supported
++    _print_ZeroMatrix = _print_not_supported
++    _print_OneMatrix = _print_not_supported
+     _print_NaN = _print_not_supported
+     _print_NegativeInfinity = _print_not_supported
+     _print_Order = _print_not_supported
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index 6ec7bd891..0c4a225d7 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -526,6 +526,20 @@ def _print_DotProduct(self, expr):
+                                self._print(arg1),
+                                self._print(arg2))
+ 
++    def _print_Identity(self, expr):
++        return '{0}({1})'.format(self._module_format('numpy.eye'),
++                                 self._print(expr.shape[0]))
++
++    def _print_ZeroMatrix(self, expr):
++        return '{0}({1}, {2})'.format(self._module_format('numpy.zeros'),
++                                      self._print(expr.shape[0]),
++                                      self._print(expr.shape[1]))
++
++    def _print_OneMatrix(self, expr):
++        return '{0}({1}, {2})'.format(self._module_format('numpy.ones'),
++                                      self._print(expr.shape[0]),
++                                      self._print(expr.shape[1]))
++
+     def _print_Piecewise(self, expr):
+         "Piecewise function printer"
+         exprs = '[{0}]'.format(','.join(self._print(arg.expr) for arg in expr.args))

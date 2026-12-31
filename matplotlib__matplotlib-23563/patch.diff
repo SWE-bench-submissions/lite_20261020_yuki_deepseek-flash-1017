@@ -1,0 +1,76 @@
+diff --git a/lib/mpl_toolkits/mplot3d/art3d.py b/lib/mpl_toolkits/mplot3d/art3d.py
+index 8fe6e7a9c1..353c4037fe 100644
+--- a/lib/mpl_toolkits/mplot3d/art3d.py
++++ b/lib/mpl_toolkits/mplot3d/art3d.py
+@@ -221,8 +221,17 @@ class Line3D(lines.Line2D):
+ def line_2d_to_3d(line, zs=0, zdir='z'):
+     """Convert a 2D line to 3D."""
+ 
++    # Compute the 3D vertices before mutating *line*: if *zs* cannot be
++    # broadcast to the line data, the exception must not leave a Line3D
++    # without ``_verts3d`` behind (see GH #23563).
++    xs = line.get_xdata()
++    ys = line.get_ydata()
++    zs = np.broadcast_to(zs, len(xs))
++    verts3d = juggle_axes(xs, ys, zs, zdir)
++
+     line.__class__ = Line3D
+-    line.set_3d_properties(zs, zdir)
++    line._verts3d = verts3d
++    line.stale = True
+ 
+ 
+ def _path_to_3d_segment(path, zs=0, zdir='z'):
+diff --git a/lib/mpl_toolkits/mplot3d/axes3d.py b/lib/mpl_toolkits/mplot3d/axes3d.py
+index e470295393..21a093e6f6 100644
+--- a/lib/mpl_toolkits/mplot3d/axes3d.py
++++ b/lib/mpl_toolkits/mplot3d/axes3d.py
+@@ -1280,11 +1280,19 @@ class Axes3D(Axes):
+         zs = np.broadcast_to(zs, np.shape(xs))
+ 
+         lines = super().plot(xs, ys, *args, **kwargs)
+-        for line in lines:
+-            art3d.line_2d_to_3d(line, zs=zs, zdir=zdir)
+-
+-        xs, ys, zs = art3d.juggle_axes(xs, ys, zs, zdir)
+-        self.auto_scale_xyz(xs, ys, zs, had_data)
++        try:
++            for line in lines:
++                art3d.line_2d_to_3d(line, zs=zs, zdir=zdir)
++
++            xs, ys, zs = art3d.juggle_axes(xs, ys, zs, zdir)
++            self.auto_scale_xyz(xs, ys, zs, had_data)
++        except Exception:
++            # If the data cannot be interpreted as 3D data, do not leave
++            # partially initialized artists on the Axes; otherwise every
++            # subsequent draw fails with an AttributeError (GH #23563).
++            for line in lines:
++                line.remove()
++            raise
+         return lines
+ 
+     plot3D = plot
+diff --git a/lib/mpl_toolkits/tests/test_mplot3d.py b/lib/mpl_toolkits/tests/test_mplot3d.py
+index ea5a000f0d..2bb16cf493 100644
+--- a/lib/mpl_toolkits/tests/test_mplot3d.py
++++ b/lib/mpl_toolkits/tests/test_mplot3d.py
+@@ -1900,3 +1900,19 @@ def test_view_init_vertical_axis(
+         tickdir_expected = tickdirs_expected[i]
+         tickdir_actual = axis._get_tickdir()
+         np.testing.assert_array_equal(tickdir_expected, tickdir_actual)
++
++
++def test_plot_failure_does_not_corrupt_axes():
++    # A failing ``plot`` call must not leave a Line3D without ``_verts3d``
++    # behind, which used to make every subsequent draw fail with an
++    # AttributeError (GH #23563).
++    fig = plt.figure()
++    ax = fig.add_subplot(projection='3d')
++    with pytest.raises(ValueError):
++        ax.plot(np.ones((2, 2)), np.ones((2, 2)), np.ones((2, 2)))
++    assert len(ax.lines) == 0
++
++    # The axes are still usable afterwards.
++    ax.plot([1, 2], [1, 2], [1, 2])
++    assert isinstance(ax.lines[0], art3d.Line3D)
++    fig.canvas.draw()

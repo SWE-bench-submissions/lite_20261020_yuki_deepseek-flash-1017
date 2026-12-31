@@ -1,0 +1,133 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 67694b477..c16cc09cc 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -415,6 +415,32 @@ def test_issue_6811_fail():
+     assert trigsimp(eq) == -2*(2*cos(x)*tan(x)*y + 3*z)*xp/cos(x)
+ 
+ 
++def test_trigsimp_exponential():
++    # issue 11870: exponentials with an imaginary part are rewritten
++    # in terms of trigonometric functions
++    x, y = symbols('x y')
++    f = -I*exp(I*x)/2 + I*exp(-I*x)/2
++    assert trigsimp(f) == sin(x)
++    assert trigsimp(f/x) == sin(x)/x
++    assert trigsimp((exp(I*x) + exp(-I*x))/2) == cos(x)
++    assert trigsimp((exp(I*x) - exp(-I*x))/(2*I)) == sin(x)
++    assert trigsimp(exp(x + I*y) - exp(x - I*y)) == \
++        2*I*exp(x)*sin(y)
++    # exponentials without an imaginary part are only rewritten when
++    # that is shorter
++    assert trigsimp(exp(x) + exp(-x)) == 2*cosh(x)
++    assert trigsimp(exp(x) - exp(-x)) == 2*sinh(x)
++    assert trigsimp(exp(x)) == exp(x)
++    # exponentials can be combined with existing trigonometric terms
++    assert trigsimp(cos(x) - (exp(I*x) + exp(-I*x))/2) == 0
++    assert trigsimp(sin(x) + (exp(I*x) - exp(-I*x))/(2*I)) == 2*sin(x)
++    # an exp in a larger expression is not touched if it doesn't help
++    assert trigsimp(exp(I*x)) == exp(I*x)
++    assert trigsimp(exp(I*x)*exp(I*y)) == exp(I*x)*exp(I*y)
++    assert trigsimp(exp(x)*sin(x)) == exp(x)*sin(x)
++    assert trigsimp(exp(I*x)*sin(x)) == exp(I*x)*sin(x)
++
++
+ def test_Piecewise():
+     e1 = x*(x + y) - y*(x + y)
+     e2 = sin(x)**2 + cos(x)**2
+diff --git a/sympy/simplify/trigsimp.py b/sympy/simplify/trigsimp.py
+index 34a3bab3f..9f16a53b9 100644
+--- a/sympy/simplify/trigsimp.py
++++ b/sympy/simplify/trigsimp.py
+@@ -470,6 +470,13 @@ def trigsimp(expr, **opts):
+     >>> trigsimp(t)
+     tanh(x)**7
+ 
++    Exponentials that contain an imaginary part are also rewritten in terms
++    of trigonometric functions when that gives a simpler expression:
++
++    >>> from sympy import exp, I
++    >>> trigsimp(-I*exp(I*x)/2 + I*exp(-I*x)/2)
++    sin(x)
++
+     """
+     from sympy.simplify.fu import fu
+ 
+@@ -1094,6 +1101,8 @@ def futrig(e, **kwargs):
+     if not e.args:
+         return e
+ 
++    e = _exptotrig(e)
++
+     old = e
+     e = bottom_up(e, lambda x: _futrig(x, **kwargs))
+ 
+@@ -1107,6 +1116,59 @@ def futrig(e, **kwargs):
+     return e
+ 
+ 
++def _exptotrig(e):
++    """Return the simplest of ``e`` and ``e`` with its exponentials
++    expressed in terms of trigonometric (and hyperbolic) functions.
++
++    The identities ``exp(a + b) == exp(a)*exp(b)`` and
++    ``exp(I*a) == cos(a) + I*sin(a)`` hold for arbitrary complex
++    arguments, so the terms of an exponent that contain ``I`` can be
++    collected into the argument of a sine and a cosine; the terms that
++    are free of ``I`` are kept as an exponential or, if that is shorter,
++    written as a sinh and a cosh.
++
++    Examples
++    ========
++
++    >>> from sympy import I, exp
++    >>> from sympy.simplify.trigsimp import _exptotrig
++    >>> from sympy.abc import x
++    >>> _exptotrig(-I*exp(I*x)/2 + I*exp(-I*x)/2)
++    sin(x)
++    """
++    if not e.has(exp):
++        return e
++
++    def as_trig(expr, expand_re):
++        arg = expr.args[0]
++        terms = Add.make_args(arg)
++        # the part of the exponent that is free of I
++        re_part = Add(*[t for t in terms if not t.has(I)])
++        # the rest is I*im_part so that exp(I*im_part) = cos + I*sin
++        im_part = Add(*[t for t in terms if t.has(I)])/I
++        if expand_re:
++            re = cosh(re_part) + sinh(re_part)
++        else:
++            re = exp(re_part)
++        return re*(cos(im_part) + I*sin(im_part))
++
++    # if all exponents are (formally) pure imaginary there is no real
++    # part to expand so only one rewrite is needed
++    mixed = any(any(not t.has(I) for t in Add.make_args(x.args[0]))
++        for x in e.atoms(exp))
++
++    best, best_ops = e, count_ops(e)
++    for expand_re in ((False, True) if mixed else (False,)):
++        new = expand_mul(e.replace(lambda x: isinstance(x, exp),
++            lambda x: as_trig(x, expand_re)))
++        if new.has(TrigonometricFunction):
++            new = _futrig(new)
++        new_ops = count_ops(new)
++        if new_ops < best_ops:
++            best, best_ops = new, new_ops
++    return best
++
++
+ def _futrig(e, **kwargs):
+     """Helper for futrig."""
+     from sympy.simplify.fu import (
+@@ -1116,7 +1178,7 @@ def _futrig(e, **kwargs):
+     from sympy.core.compatibility import _nodes
+ 
+     if not e.has(TrigonometricFunction):
+-        return e
++        return _exptotrig(e)
+ 
+     if e.is_Mul:
+         coeff, e = e.as_independent(TrigonometricFunction)

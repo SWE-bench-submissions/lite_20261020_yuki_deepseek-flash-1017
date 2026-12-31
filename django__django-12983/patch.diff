@@ -1,0 +1,55 @@
+diff --git a/django/utils/text.py b/django/utils/text.py
+index fb5f6298c4..4d77ce7f41 100644
+--- a/django/utils/text.py
++++ b/django/utils/text.py
+@@ -393,17 +393,18 @@ def unescape_string_literal(s):
+ @keep_lazy_text
+ def slugify(value, allow_unicode=False):
+     """
+-    Convert to ASCII if 'allow_unicode' is False. Convert spaces to hyphens.
+-    Remove characters that aren't alphanumerics, underscores, or hyphens.
+-    Convert to lowercase. Also strip leading and trailing whitespace.
++    Convert to ASCII if 'allow_unicode' is False. Convert spaces or repeated
++    dashes to single dashes. Remove characters that aren't alphanumerics,
++    underscores, or hyphens. Convert to lowercase. Also strip leading and
++    trailing whitespace, dashes, and underscores.
+     """
+     value = str(value)
+     if allow_unicode:
+         value = unicodedata.normalize('NFKC', value)
+     else:
+         value = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')
+-    value = re.sub(r'[^\w\s-]', '', value.lower()).strip()
+-    return re.sub(r'[-\s]+', '-', value)
++    value = re.sub(r'[^\w\s-]', '', value.lower())
++    return re.sub(r'[-\s]+', '-', value).strip('-_')
+ 
+ 
+ def camel_case_to_spaces(value):
+diff --git a/docs/ref/utils.txt b/docs/ref/utils.txt
+index dcc354e2e2..98336ec6bb 100644
+--- a/docs/ref/utils.txt
++++ b/docs/ref/utils.txt
+@@ -853,7 +853,7 @@ appropriate entities.
+     #. Converting to lowercase.
+     #. Removing characters that aren't alphanumerics, underscores, hyphens, or
+        whitespace.
+-    #. Removing leading and trailing whitespace.
++    #. Removing leading and trailing whitespace, dashes, and underscores.
+     #. Replacing any whitespace or repeated dashes with single dashes.
+ 
+     For example::
+diff --git a/tests/utils_tests/test_text.py b/tests/utils_tests/test_text.py
+index 9dbf9367c3..6c258e7e75 100644
+--- a/tests/utils_tests/test_text.py
++++ b/tests/utils_tests/test_text.py
+@@ -197,6 +197,9 @@ class TestUtilsText(SimpleTestCase):
+             ('    foo ıç bar', 'foo-ıç-bar', True),
+             ('你好', '你好', True),
+             ('İstanbul', 'istanbul', True),
++            ('___This is a test ---', 'this-is-a-test', False),
++            ('___This is a test ---', 'this-is-a-test', True),
++            ('-_-', '', False),
+         )
+         for value, output, is_unicode in items:
+             self.assertEqual(text.slugify(value, allow_unicode=is_unicode), output)

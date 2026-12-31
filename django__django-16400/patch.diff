@@ -1,0 +1,40 @@
+diff --git a/django/contrib/auth/management/__init__.py b/django/contrib/auth/management/__init__.py
+index 0b5a982617..c1955e0467 100644
+--- a/django/contrib/auth/management/__init__.py
++++ b/django/contrib/auth/management/__init__.py
+@@ -96,7 +96,7 @@ def create_permissions(
+     )
+ 
+     perms = [
+-        Permission(codename=codename, name=name, content_type=ct)
++        Permission(codename=codename, name=name, content_type_id=ct.pk)
+         for ct, (codename, name) in searched_perms
+         if (ct.pk, codename) not in all_perms
+     ]
+diff --git a/tests/auth_tests/test_management.py b/tests/auth_tests/test_management.py
+index f567fd0dc1..aecb75f85b 100644
+--- a/tests/auth_tests/test_management.py
++++ b/tests/auth_tests/test_management.py
+@@ -1471,6 +1471,22 @@ class CreatePermissionsTests(TestCase):
+         # This fails with a foreign key constraint without the fix.
+         create_permissions(apps.get_app_config("auth"), interactive=False, verbosity=0)
+ 
++    def test_create_permissions_does_not_use_router(self):
++        """
++        Permissions are created using only the specified database without
++        consulting the database routers.
++        """
++        # Delete permissions so that they have to be recreated.
++        ContentType.objects.filter(app_label="auth", model="group").delete()
++        with mock.patch("django.db.router.db_for_read") as db_for_read, mock.patch(
++            "django.db.router.db_for_write"
++        ) as db_for_write:
++            create_permissions(
++                apps.get_app_config("auth"), interactive=False, verbosity=0
++            )
++        db_for_read.assert_not_called()
++        db_for_write.assert_not_called()
++
+     def test_permission_with_proxy_content_type_created(self):
+         """
+         A proxy model's permissions use its own content type rather than the

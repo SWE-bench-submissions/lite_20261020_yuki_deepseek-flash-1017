@@ -1,0 +1,62 @@
+diff --git a/django/db/migrations/autodetector.py b/django/db/migrations/autodetector.py
+index 1c40161c7f..e9b30c6dff 100644
+--- a/django/db/migrations/autodetector.py
++++ b/django/db/migrations/autodetector.py
+@@ -817,7 +817,7 @@ class MigrationAutodetector:
+             field_dec = self.deep_deconstruct(field)
+             for rem_app_label, rem_model_name, rem_field_name in sorted(self.old_field_keys - self.new_field_keys):
+                 if rem_app_label == app_label and rem_model_name == model_name:
+-                    old_field = old_model_state.get_field_by_name(rem_field_name)
++                    old_field = self.old_apps.get_model(app_label, old_model_name)._meta.get_field(rem_field_name)
+                     old_field_dec = self.deep_deconstruct(old_field)
+                     if field.remote_field and field.remote_field.model and 'to' in old_field_dec[2]:
+                         old_rel_to = old_field_dec[2]['to']
+@@ -927,6 +927,10 @@ class MigrationAutodetector:
+                 if remote_field_name:
+                     to_field_rename_key = rename_key + (remote_field_name,)
+                     if to_field_rename_key in self.renamed_fields:
++                        # Repoint both model and field name because to_field
++                        # inclusion in ForeignKey.deconstruct() is based on
++                        # both.
++                        new_field.remote_field.model = old_field.remote_field.model
+                         new_field.remote_field.field_name = old_field.remote_field.field_name
+                 # Handle ForeignObjects which can have multiple from_fields/to_fields.
+                 from_fields = getattr(new_field, 'from_fields', None)
+diff --git a/tests/migrations/test_autodetector.py b/tests/migrations/test_autodetector.py
+index 1d5b8ef463..1f5bc87e2c 100644
+--- a/tests/migrations/test_autodetector.py
++++ b/tests/migrations/test_autodetector.py
+@@ -836,6 +836,33 @@ class AutodetectorTests(TestCase):
+         self.assertOperationTypes(changes, 'testapp', 0, ["RenameField"])
+         self.assertOperationAttributes(changes, 'testapp', 0, 0, old_name="name", new_name="names")
+ 
++    def test_rename_field_primary_key_foreign_key_to_field(self):
++        before = [
++            ModelState('app', 'Foo', [
++                ('field_wrong', models.CharField(max_length=50, primary_key=True)),
++            ]),
++            ModelState('app', 'Bar', [
++                ('id', models.AutoField(primary_key=True)),
++                ('foo', models.ForeignKey('app.Foo', models.CASCADE)),
++            ]),
++        ]
++        after = [
++            ModelState('app', 'Foo', [
++                ('field_fixed', models.CharField(max_length=50, primary_key=True)),
++            ]),
++            ModelState('app', 'Bar', [
++                ('id', models.AutoField(primary_key=True)),
++                ('foo', models.ForeignKey('app.Foo', models.CASCADE)),
++            ]),
++        ]
++        changes = self.get_changes(before, after, MigrationQuestioner({'ask_rename': True}))
++        # Right number/type of migrations?
++        self.assertNumberMigrations(changes, 'app', 1)
++        self.assertOperationTypes(changes, 'app', 0, ['RenameField'])
++        self.assertOperationAttributes(
++            changes, 'app', 0, 0, old_name='field_wrong', new_name='field_fixed',
++        )
++
+     def test_rename_field_foreign_key_to_field(self):
+         before = [
+             ModelState('app', 'Foo', [

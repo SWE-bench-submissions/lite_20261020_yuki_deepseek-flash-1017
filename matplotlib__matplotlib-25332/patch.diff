@@ -1,0 +1,97 @@
+diff --git a/lib/matplotlib/cbook.py b/lib/matplotlib/cbook.py
+index c9699b2e21..82bb08c801 100644
+--- a/lib/matplotlib/cbook.py
++++ b/lib/matplotlib/cbook.py
+@@ -788,6 +788,24 @@ class Grouper:
+     def __init__(self, init=()):
+         self._mapping = {weakref.ref(x): [weakref.ref(x)] for x in init}
+ 
++    def __getstate__(self):
++        # The groups are stored as weak references, which cannot be pickled,
++        # so convert them to (strong) references to the objects themselves.
++        # As all objects of a group are pickled together, the identity of the
++        # objects and the sharing of the group between them is preserved when
++        # the Grouper is unpickled, and __setstate__ restores the weak refs.
++        self.clean()
++        unique_groups = {id(group): group for group in self._mapping.values()}
++        return [[ref() for ref in group if ref() is not None]
++                for group in unique_groups.values()]
++
++    def __setstate__(self, state):
++        self._mapping = {}
++        for objs in state:
++            group = [weakref.ref(x) for x in objs]
++            for ref in group:
++                self._mapping[ref] = group
++
+     def __contains__(self, item):
+         return weakref.ref(item) in self._mapping
+ 
+diff --git a/lib/matplotlib/tests/test_cbook.py b/lib/matplotlib/tests/test_cbook.py
+index aa5c999b70..90ba209802 100644
+--- a/lib/matplotlib/tests/test_cbook.py
++++ b/lib/matplotlib/tests/test_cbook.py
+@@ -597,6 +597,26 @@ def test_grouper_private():
+         assert mapping[ref(o)] is base_set
+ 
+ 
++class _PicklableObject:
++    pass
++
++
++def test_grouper_pickle():
++    objs = [_PicklableObject() for _ in range(5)]
++    g = cbook.Grouper()
++    g.join(*objs[:3])
++    g.join(*objs[3:])
++    # The Grouper stores weak references, which cannot be pickled directly;
++    # the objects themselves are pickled along with it, and the groups (as
++    # well as their mutual aliasing) are restored on unpickling.
++    objs2, g2 = pickle.loads(pickle.dumps((objs, g)))
++    indexes = {id(obj): i for i, obj in enumerate(objs2)}
++    assert ({frozenset(indexes[id(obj)] for obj in group) for group in g2}
++            == {frozenset({0, 1, 2}), frozenset({3, 4})})
++    assert g2.joined(objs2[0], objs2[2])
++    assert not g2.joined(objs2[0], objs2[3])
++
++
+ def test_flatiter():
+     x = np.arange(5)
+     it = x.flat
+diff --git a/lib/matplotlib/tests/test_pickle.py b/lib/matplotlib/tests/test_pickle.py
+index ec6bdcc2fe..537c44b337 100644
+--- a/lib/matplotlib/tests/test_pickle.py
++++ b/lib/matplotlib/tests/test_pickle.py
+@@ -106,6 +106,32 @@ def test_complete(fig_test, fig_ref):
+     plt.close(loaded)
+ 
+ 
++@mpl.style.context("default")
++def test_figure_with_aligned_labels():
++    fig, axs = plt.subplots(2, 2)
++    for ax in axs.flat:
++        ax.set_xlabel("x label")
++        ax.set_ylabel("y label")
++    fig.align_labels()
++    fig.canvas.draw()
++
++    def group_indexes(figure, name):
++        positions = {id(ax): i for i, ax in enumerate(figure.axes)}
++        return {tuple(sorted(positions[id(ax)]
++                             for ax in group if ax is not None))
++                for group in figure._align_label_groups[name]}
++
++    loaded = pickle.loads(pickle.dumps(fig, pickle.HIGHEST_PROTOCOL))
++    loaded.canvas.draw()
++
++    # The alignment groups are preserved and point at the unpickled Axes.
++    for name in ["x", "y"]:
++        assert group_indexes(loaded, name) == group_indexes(fig, name)
++    # The loaded figure can itself be pickled again.
++    pickle.dumps(loaded, pickle.HIGHEST_PROTOCOL)
++    plt.close(loaded)
++
++
+ def _pickle_load_subprocess():
+     import os
+     import pickle

@@ -1,0 +1,116 @@
+diff --git a/HISTORY.rst b/HISTORY.rst
+index aeff946..4e11c27 100644
+--- a/HISTORY.rst
++++ b/HISTORY.rst
+@@ -7,6 +7,9 @@ Release History
+ +++++++++
+ 
+ - Allow copying of PreparedRequests without headers/cookies
++- Socket errors raised while consuming a response body are now wrapped in
++  ``requests.exceptions.ConnectionError`` instead of leaking as raw
++  ``socket.error`` exceptions.
+ 
+ 2.3.0 (2014-05-16)
+ ++++++++++++++++++
+diff --git a/requests/models.py b/requests/models.py
+index 0dc5556..833ee72 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -9,6 +9,7 @@ This module contains the primary objects that power Requests.
+ 
+ import collections
+ import datetime
++import socket
+ 
+ from io import BytesIO, UnsupportedOperation
+ from .hooks import default_hooks
+@@ -21,7 +22,7 @@ from .packages.urllib3.filepost import encode_multipart_formdata
+ from .packages.urllib3.util import parse_url
+ from .packages.urllib3.exceptions import DecodeError
+ from .exceptions import (
+-    HTTPError, RequestException, MissingSchema, InvalidURL,
++    HTTPError, RequestException, MissingSchema, InvalidURL, ConnectionError,
+     ChunkedEncodingError, ContentDecodingError)
+ from .utils import (
+     guess_filename, get_auth_from_url, requote_uri,
+@@ -631,8 +632,8 @@ class Response(object):
+         available encoding based on the response.
+         """
+         def generate():
+-            try:
+-                # Special case for urllib3.
++            # Special case for urllib3.
++            if hasattr(self.raw, 'stream'):
+                 try:
+                     for chunk in self.raw.stream(chunk_size, decode_content=True):
+                         yield chunk
+@@ -640,10 +641,15 @@ class Response(object):
+                     raise ChunkedEncodingError(e)
+                 except DecodeError as e:
+                     raise ContentDecodingError(e)
+-            except AttributeError:
++                except socket.error as e:
++                    raise ConnectionError(e)
++            else:
+                 # Standard file-like object.
+                 while True:
+-                    chunk = self.raw.read(chunk_size)
++                    try:
++                        chunk = self.raw.read(chunk_size)
++                    except socket.error as e:
++                        raise ConnectionError(e)
+                     if not chunk:
+                         break
+                     yield chunk
+diff --git a/test_requests.py b/test_requests.py
+index 283353b..2ec35c2 100755
+--- a/test_requests.py
++++ b/test_requests.py
+@@ -7,6 +7,7 @@ from __future__ import division
+ import json
+ import os
+ import pickle
++import socket
+ import unittest
+ import collections
+ 
+@@ -1421,5 +1422,39 @@ def test_prepared_request_complete_copy():
+     )
+     assert_copy(p, p.copy())
+ 
++
++class TestSocketErrorWrapping(object):
++
++    def _build_response(self, raw):
++        resp = requests.Response()
++        resp.status_code = 200
++        resp.raw = raw
++        return resp
++
++    def test_stream_socket_error_is_wrapped(self):
++        class StreamRaw(object):
++            def stream(self, amt, decode_content=None):
++                yield b'chunk'
++                raise socket.error(104, 'Connection reset by peer')
++
++        resp = self._build_response(StreamRaw())
++
++        with pytest.raises(requests.ConnectionError):
++            resp.content
++
++        with pytest.raises(requests.ConnectionError):
++            list(resp.iter_content(1))
++
++    def test_file_like_socket_error_is_wrapped(self):
++        class FileRaw(object):
++            def read(self, amt=None):
++                raise socket.error(104, 'Connection reset by peer')
++
++        resp = self._build_response(FileRaw())
++
++        with pytest.raises(requests.ConnectionError):
++            resp.content
++
++
+ if __name__ == '__main__':
+     unittest.main()
